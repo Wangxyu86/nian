@@ -58,7 +58,7 @@ func doStream(ctx context.Context, cfg Config, url string, body []byte, setHeade
 		}
 		// A server-supplied Retry-After wins over our own backoff (capacity-aware
 		// gateways use it to say exactly how long to stay away).
-		delay := backoffDelay(attempt)
+		delay := cfg.retryDelay(attempt)
 		if d, ok := retryAfterDelay(resp); ok {
 			delay = d
 		}

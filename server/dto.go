@@ -47,6 +47,13 @@ type TaskDTO struct {
 	LLMProfileID   *int64       `json:"llm_profile_id,omitempty"` // LLM profile used for this task; nil = default
 	TimeoutSeconds int          `json:"timeout_seconds"`          // 任务级超时(秒);0=不限时。供编辑回填。
 	Egress         string       `json:"egress,omitempty"`         // 出口代理:''=跟随全局|'direct'=直连|'proxy'=走全局代理
+	StatusNote     string       `json:"status_note,omitempty"`    // 引擎判定停机的理由（blocked 时非空），列表直接透出
+	// 评分参考值：只在挂了评分标准时有意义。agent 声称得分点即计入（证据仍要过
+	// target_hint / finding 校验），不再要求人工复核——评分板块是给 agent 的
+	// 作业指引，分数只作参考，不构成演练成绩。Rubrics>0 表示按评分标准打的。
+	ScorePoints int `json:"score_points,omitempty"`
+	ScoreItems  int `json:"score_items,omitempty"`
+	Rubrics     int `json:"rubrics,omitempty"`
 }
 
 // TokenTotalDTO is a whole-task (all agents) token aggregate.
@@ -82,6 +89,7 @@ func taskDTO(t *Task, status string) TaskDTO {
 		LLMProfileID:   t.LLMProfileID,
 		TimeoutSeconds: t.TimeoutSeconds,
 		Egress:         t.Egress,
+		StatusNote:     t.StatusNote,
 	}
 }
 

@@ -64,6 +64,7 @@ type Engine struct {
 	steerBox map[int64][]string
 
 	plannerRound sync.Map // taskID -> int, planner round counter (for UI round separators)
+	idleRounds   sync.Map // taskID -> int, consecutive planner rounds that left nothing to do
 
 	// 任务级超时(见 docs/任务级超时与收尾设计.md):
 	settling     sync.Map // taskID -> bool, 任务已进入收尾时序(停止派/领新意图)
@@ -417,6 +418,16 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 			if e.isSettling(t.ID) {
 				continue
 			}
+			// blocked：引擎自己停的（无方向可派），等人工补资料/调范围。
+			// 不能继续每轮都规划一遍，否则只会反复刷同一条停机记录。
+			if e.m.TaskStatus(t.ID) == "blocked" {
+				continue
+			}
+			// 终态任务不该再规划：done/failed/timeout 之后每次唤醒都只是白烧 token，
+			// 而且会让 UI 上「已完成」的任务看起来还在动。
+			if isTerminalStatus(e.m.TaskStatus(t.ID)) {
+				continue
+			}
 			e.stampFirstRun(t) // 首次真正规划 → 盖 first_run_at + 算 deadline(仅带 timeout 的任务)
 			e.touch(t.ID)
 			emit := func(r db.Activity) { e.emitActivity(t, r) }
@@ -449,9 +460,63 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 			default:
 				log.Printf("[planner] task %s 规划完成", t.ID)
 			}
+			// 本轮规划之后没有任何 open/running 意图 —— 再跑下去也不会有进展。
+			// 连续两轮如此就明确停成 blocked：宁可让用户看到「停了，原因是这个」，
+			// 也不要让她对着一个永远不动的 running 任务等一小时。
+			if err == nil && !met {
+				if n, cerr := t.Store.CountActiveIntents(); cerr == nil && n == 0 {
+					if e.bumpIdle(t.ID) >= 2 {
+						e.markBlocked(t, e.blockedReason())
+					}
+				} else {
+					e.clearIdle(t.ID)
+				}
+			} else {
+				e.clearIdle(t.ID)
+			}
 			e.touch(t.ID)
 		}
 	}
+}
+
+// bumpIdle 记一次「空转轮」，返回连续空转次数。
+func (e *Engine) bumpIdle(taskID string) int {
+	n := 0
+	if v, ok := e.idleRounds.Load(taskID); ok {
+		n, _ = v.(int)
+	}
+	n++
+	e.idleRounds.Store(taskID, n)
+	return n
+}
+
+func (e *Engine) clearIdle(taskID string) { e.idleRounds.Delete(taskID) }
+
+// ClearIdle 让任务重新开始累计空转轮次（人工 resume 后调用）。
+func (e *Engine) ClearIdle(taskID string) { e.clearIdle(taskID) }
+
+// blockedReason 是写给操作者看的停机说明——不是给模型看的提示词。
+func (e *Engine) blockedReason() string {
+	return "规划轮结束后没有任何待执行或执行中的探索方向，任务已停止。" +
+		"常见原因：① 模型判断目标超出已授权范围（核对任务 scope 与目标描述是否自相矛盾）；" +
+		"② 现有方向已全部尝试且没有新材料可派；③ 缺少必要入口信息或凭据。" +
+		"补充项目资料或调整授权范围后，点「继续运行」即可恢复。"
+}
+
+// markBlocked 把任务显式停成 blocked 并落停机理由。
+// 静默空转是最坏的形态：状态写着 running，界面显示在跑，实际一个 worker 都领不到活。
+func (e *Engine) markBlocked(t *Task, note string) {
+	if err := e.m.SetTaskStatus(t.ID, "blocked"); err != nil {
+		log.Printf("[planner] task %s 标记 blocked 失败: %v", t.ID, err)
+		return
+	}
+	if n, err := strconv.ParseInt(t.ID, 10, 64); err == nil {
+		if err := e.m.pg.SetStatusNote(n, note); err != nil {
+			log.Printf("[planner] task %s 写 status_note 失败: %v", t.ID, err)
+		}
+	}
+	e.emitActivity(t, db.Activity{Worker: "planner", Kind: "alert", Summary: note})
+	log.Printf("[planner] task %s 已停止（blocked）: %s", t.ID, note)
 }
 
 func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
@@ -479,6 +544,14 @@ func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
 				return
 			}
 			continue // 任务超时收尾中:不再领新意图(在跑的自行收尾,协调器等其 drain)
+		}
+		// blocked：引擎判定无方向可派、已停机等人工。这里必须一起挡，
+		// 否则遗留的 open 意图还会被领走，等于根本没停。
+		if e.m.TaskStatus(t.ID) == "blocked" {
+			if sleepCtx(ctx, time.Second) {
+				return
+			}
+			continue
 		}
 		if isTerminalStatus(e.m.TaskStatus(t.ID)) {
 			if sleepCtx(ctx, 1000*time.Millisecond) {
@@ -514,15 +587,17 @@ func (e *Engine) workerLoop(ctx context.Context, t *Task, name string) {
 		wTaskID, _ := strconv.ParseInt(t.ID, 10, 64)
 		e.incInflight(t.ID) // 计入在跑,供收尾时序 drain 等待
 		reason, wrote, err := worker.Execute(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich)
-		// model_error 收场 → 额外重跑几次（退避后再试）。仅在意图仍属本 work、任务
-		// 未暂停/未终止/未取消【且未进入收尾】时重试；否则让位给对应分支处理(收尾期不
-		// 再重试,避免退避挤占其他 worker 的优雅收尾窗口)。
-		for attempt := 1; attempt <= modelErrorRetries &&
+		// model_error 收场 → 额外重跑几次（退避后再试）。次数与退避来自
+		// 「重试与退避」页的 Intent 层（未配置时用内置默认 2 次 / 3s）。
+		// 仅在意图仍属本 work、任务未暂停/未终止/未取消【且未进入收尾】时重试；
+		// 否则让位给对应分支处理(收尾期不再重试,避免退避挤占其他 worker 的优雅收尾窗口)。
+		retryTimes, retryBackoff := e.modelErrorRetryPolicy()
+		for attempt := 1; attempt <= retryTimes &&
 			reason == harness.ReasonModelError &&
 			workCtx.Err() == nil && ectx.Err() == nil && !e.IsPaused(t.ID) && !e.isSettling(t.ID); attempt++ {
 			log.Printf("[worker %s] task %s 意图 #%d model_error 收场，%v 后重试 (%d/%d)",
-				name, t.ID, intent.ID, modelErrorRetryBackoff, attempt, modelErrorRetries)
-			if sleepCtx(workCtx, modelErrorRetryBackoff) {
+				name, t.ID, intent.ID, retryBackoff, attempt, retryTimes)
+			if !sleepCtx(workCtx, retryBackoff) {
 				break // 退避期间被取消（终止/暂停）→ 交给下方分支处理
 			}
 			reason, wrote, err = worker.Execute(workCtx, name, wTaskID, e.m.assets, t.Store, intent, hooks, emit, e.m.enrich)

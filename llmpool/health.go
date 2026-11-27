@@ -46,6 +46,11 @@ type Registry struct {
 	mu sync.Mutex
 	m  map[int64]*State
 
+	// tripAfter / cooldown 是「重试与退避」页里可配的两项（0 表示用内置默认）。
+	// 它们由 server 在启动与保存策略时推进来，不在失败路径上读 DB。
+	tripAfter int
+	cooldown  time.Duration
+
 	// persist / forget mirror state to the DB so a cooling-off window survives a
 	// restart. Both may be nil (no DB); both are called off the hot path.
 	persist func(id int64, st State)
@@ -95,6 +100,32 @@ func (r *Registry) Pass(id int64) {
 	}
 }
 
+// SetPolicy overrides the breaker knobs. tripAfter<=0 keeps the built-in default
+// (softTripAfter); cooldown<=0 keeps the built-in 1/5/30min ladder.
+func (r *Registry) SetPolicy(tripAfter int, cooldown time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if tripAfter < 0 {
+		tripAfter = 0
+	}
+	if cooldown < 0 {
+		cooldown = 0
+	}
+	r.tripAfter = tripAfter
+	r.cooldown = cooldown
+}
+
+// Policy returns the currently effective breaker knobs (resolved defaults).
+func (r *Registry) Policy() (tripAfter int, cooldown time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	tripAfter = r.tripAfter
+	if tripAfter == 0 {
+		tripAfter = softTripAfter
+	}
+	return tripAfter, r.cooldown
+}
+
 // Trip records a failed call. hard=true marks a deterministic failure (no credit,
 // invalid key, missing model) which opens the breaker immediately; hard=false is a
 // transient one (429 / 5xx / network) that needs softTripAfter in a row. Returns
@@ -109,10 +140,17 @@ func (r *Registry) Trip(id int64, errMsg string, hard bool) (tripped bool) {
 	st.Fails++
 	st.LastError = errMsg
 	st.LastAt = time.Now()
-	if hard || st.Fails >= softTripAfter {
+	tripAfter := r.tripAfter
+	if tripAfter == 0 {
+		tripAfter = softTripAfter
+	}
+	if hard || st.Fails >= tripAfter {
 		st.Trips++
 		d := backoff[len(backoff)-1]
-		if st.Trips-1 < len(backoff) {
+		if r.cooldown > 0 {
+			// 用户配了固定冷却时长：不再走 1/5/30min 梯度。
+			d = r.cooldown
+		} else if st.Trips-1 < len(backoff) {
 			d = backoff[st.Trips-1]
 		}
 		st.OpenUntil = time.Now().Add(d)

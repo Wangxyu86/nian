@@ -7,6 +7,7 @@ import (
 	"log"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"antifox/engine/skill"
 	actool "antifox/engine/tool"
@@ -24,6 +25,10 @@ import (
 // filters them per-agent binding. Empty/nil → no host tools this run (capture off).
 func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.CoreTool, map[string][]string)) {
 	agent.ToolAugment = func(ctx context.Context, agentKey string) ([]actool.CoreTool, agent.DeferredInfo, func()) {
+		// 整体上限：这里夹在 worker/planner 的 Execute 最前面，任何一个 skill/MCP
+		// 卡住都会让整轮执行停在"已领取意图但零活动"。给个总闸，宁可少几个工具。
+		ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+		defer cancel()
 		a, err := pg.GetAgentByKey(agentKey)
 		if err != nil || a == nil {
 			return nil, agent.DeferredInfo{}, nil
@@ -83,17 +88,28 @@ func wireAgentAugment(pg *db.DB, skillDir string, hostTools func() ([]actool.Cor
 				if !directVisible && !skillGated {
 					continue // neither directly visible nor referenced by a visible skill
 				}
-				cl, err := connectMCP(ctx, m)
+				// 坏 server 冷却：不设这个，3 个 worker 每轮各等一次 connect 超时，
+				// 任务看起来就是"领了意图但什么都不做"。
+				if mcpRecentlyFailed(m.Name) {
+					continue
+				}
+				cctx, cancel := mcpTimeout(ctx, m)
+				cl, err := connectMCP(cctx, m)
 				if err != nil {
-					log.Printf("[mcp] %s 连接失败: %v", m.Name, err)
+					cancel()
+					markMCPFailed(m.Name)
+					log.Printf("[mcp] %s 连接失败（%v 内不再重试）: %v", m.Name, mcpFailFor, err)
+					continue
+				}
+				ts, err := cl.Tools(cctx)
+				cancel()
+				if err != nil {
+					markMCPFailed(m.Name)
+					cl.Close()
+					log.Printf("[mcp] %s tools/list 失败（%v 内不再重试）: %v", m.Name, mcpFailFor, err)
 					continue
 				}
 				closers = append(closers, cl)
-				ts, err := cl.Tools(ctx)
-				if err != nil {
-					log.Printf("[mcp] %s tools/list 失败: %v", m.Name, err)
-					continue
-				}
 				for _, t := range ts {
 					extra = append(extra, wrapMCPTool(pg, m.Name, a.Key, t))
 					allNames = append(allNames, t.Name())
@@ -227,7 +243,8 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 	// is still gated by the global capture switch (hostTools() returns them only when
 	// capture is on), so an off-capture binding simply never surfaces the tool.
 	trafficAgents, _ := json.Marshal([]string{"worker"})
-	for _, t := range traffic.SeedToolMetas() {
+	hostToolMetas := append(traffic.SeedToolMetas(), replayToolSpec(nil))
+	for _, t := range hostToolMetas {
 		schema, _ := json.Marshal(t.InputSchema())
 		if err := pg.SeedTool(t.Name(), t.Description(), schema, trafficAgents); err != nil {
 			log.Printf("[tools] seed %s 失败: %v", t.Name(), err)

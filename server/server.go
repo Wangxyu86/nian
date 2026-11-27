@@ -137,6 +137,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string) *Serv
 		enrichJobs: map[int64]*enrichJob{}, provCache: map[int64]llm.Provider{}}
 	s.loginLimiter = newLoginLimiter()
 	s.llmHealth = newLLMHealthRegistry(m.pg) // process-wide LLM circuit breaker (restores cooling windows)
+	s.applyRetryPolicy()                     // 把「重试与退避」里配的熔断参数推给 Registry
 	// 多用户 RBAC：首启迁移旧单用户密码为内置 admin + 播种角色/权限（幂等）。
 	s.bootstrapRBAC()
 	// 内置 skill 库：把 embed 进二进制的默认 skill 物化到 skillDir（仅缺失时写）。
@@ -399,6 +400,8 @@ func (s *Server) buildPlannerWorker(prov llm.Provider, cfg agent.Config) (*agent
 // applyLLM (re)builds the planner/worker/main-agent from cfg and installs them on
 // the running engine as the GLOBAL active pair. Safe to call at runtime (UI configures LLM).
 func (s *Server) applyLLM(cfg agent.Config) error {
+	// 「重试与退避」页里的建连/空响应两层跟着端点走，统一在这里盖章。
+	cfg = s.withRetry(cfg)
 	prov, err := cfg.NewProvider()
 	if err != nil {
 		return err
@@ -601,8 +604,17 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/tasks/project-docs", s.listDraftProjectDocs)
 	mux.HandleFunc("DELETE /api/tasks/project-docs", s.deleteDraftProjectDoc)
 	mux.HandleFunc("GET /api/tasks/{id}/project-docs", s.listTaskProjectDocs)
+	mux.HandleFunc("GET /api/tasks/{id}/knowledge-usage", s.taskKnowledgeUsage)
 	mux.HandleFunc("GET /api/tasks/{id}", s.getTask)
 	mux.HandleFunc("POST /api/tasks/{id}/control", s.control)
+	// 评分项：任务内的计分依据。import 手工灌、parse 从原文解析成草稿、review 人工裁决。
+	mux.HandleFunc("GET /api/tasks/{id}/score", s.getTaskScore)
+	mux.HandleFunc("POST /api/tasks/{id}/score/import", s.importTaskScore)
+	mux.HandleFunc("POST /api/tasks/{id}/score/parse", s.parseTaskScore)
+	mux.HandleFunc("POST /api/tasks/{id}/score/{key}/review", s.reviewTaskScore)
+	// 任务的评分标准集（建任务时选、跑到一半也能换）。
+	mux.HandleFunc("GET /api/tasks/{id}/rubrics", s.getTaskRubrics)
+	mux.HandleFunc("POST /api/tasks/{id}/rubrics", s.setTaskRubrics)
 	mux.HandleFunc("PATCH /api/tasks/{id}", s.editTask)
 	mux.HandleFunc("POST /api/active", s.setActive)
 
@@ -623,6 +635,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /api/companies/{id}", s.deleteCompany)
 	mux.HandleFunc("POST /api/companies/{id}/scope", s.addCompanyScope)
 	mux.HandleFunc("POST /api/companies/reattribute", s.reattribute)
+
+	// 授权范围（RoE）：agent 申请扩范围 → 人审批；以及每次工具调用的范围判定审计。
+	mux.HandleFunc("GET /api/scope/requests", s.listScopeRequests)
+	mux.HandleFunc("POST /api/scope/requests/{id}/decide", s.decideScopeRequest)
+	mux.HandleFunc("GET /api/scope/audit", s.listScopeAudit)
 
 	mux.HandleFunc("GET /api/exploration/frontier", s.frontier)
 	mux.HandleFunc("GET /api/exploration/findings", s.findings)
@@ -674,6 +691,23 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/knowledge/{id}", s.getKnowledge)
 	mux.HandleFunc("PUT /api/knowledge/{id}", s.updateKnowledge)
 	mux.HandleFunc("DELETE /api/knowledge/{id}", s.deleteKnowledge)
+	// 知识包：审核 → 打包 → 发布/撤回（受控知识库，避免直接爬来的内容被 agent 当命令执行）。
+	mux.HandleFunc("GET /api/knowledge/packs", s.listKnowledgePacks)
+	mux.HandleFunc("POST /api/knowledge/packs", s.createKnowledgePack)
+	mux.HandleFunc("GET /api/knowledge/packs/{id}", s.getKnowledgePack)
+	mux.HandleFunc("POST /api/knowledge/packs/{id}/publish", s.publishKnowledgePack)
+	mux.HandleFunc("POST /api/knowledge/packs/{id}/archive", s.archiveKnowledgePack)
+	mux.HandleFunc("POST /api/knowledge/packs/{id}/restore", s.restoreKnowledgePack)
+	mux.HandleFunc("POST /api/knowledge/packs/{id}/assign", s.assignKnowledgePack)
+	mux.HandleFunc("POST /api/knowledge/{id}/status", s.setKnowledgeDocStatus)
+	mux.HandleFunc("POST /api/knowledge/config/review", s.setKnowledgeReview)
+	// 评分标准集：知识库侧的「评分标准」分区，任务建的时候从这里挑。
+	mux.HandleFunc("GET /api/rubrics", s.listRubrics)
+	mux.HandleFunc("POST /api/rubrics", s.createRubric)
+	mux.HandleFunc("POST /api/rubrics/parse", s.parseRubric)
+	mux.HandleFunc("GET /api/rubrics/{id}", s.getRubric)
+	mux.HandleFunc("PUT /api/rubrics/{id}", s.updateRubric)
+	mux.HandleFunc("DELETE /api/rubrics/{id}", s.deleteRubric)
 	// 漏洞补录：从任务会话转录提取漏洞，补建 finding 节点（探索图/发现页/报告同时补齐）
 	mux.HandleFunc("POST /api/tasks/{id}/extract-findings", s.extractFindings)
 	// 漏洞富化（管理层覆盖，键为探索节点 id）
@@ -782,6 +816,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/llm/pool/reset", s.pgResetLLMPool)
 	mux.HandleFunc("POST /api/llm/profiles/{id}/pool", s.pgSetProfilePool)
 	// LLM 角色分工（各角色映射到某配置）
+	mux.HandleFunc("POST /api/llm/models", s.listLLMModels)
+	mux.HandleFunc("GET /api/llm/retry-policy", s.getLLMRetryPolicy)
+	mux.HandleFunc("POST /api/llm/retry-policy", s.saveLLMRetryPolicy)
 	mux.HandleFunc("GET /api/llm/roles", s.pgLLMRoles)
 	mux.HandleFunc("POST /api/llm/roles", s.pgSetLLMRole)
 
@@ -907,6 +944,14 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 	toks, _ := s.m.PG().TokenTotalsAll()     // whole-task token totals, one query for all tasks
 	lastAct, _ := s.m.PG().LastActivityAll() // persisted last-activity per task, one query
 	goalCounts, _ := s.m.PG().GoalCountsAll() // goal progress per exploration, one query
+	// 评分进度也批量取一次：列表上要能直接看出哪个任务值分、得了多少。
+	ids := make([]int64, 0, len(list))
+	for _, t := range list {
+		if n, err := strconv.ParseInt(t.ID, 10, 64); err == nil {
+			ids = append(ids, n)
+		}
+	}
+	scores, _ := s.m.PG().ScoreTotalsFor(ids)
 	dtos := make([]TaskDTO, 0, len(list))
 	for _, t := range list {
 		status := "created"
@@ -929,6 +974,13 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 		gc := goalCounts[t.ExpID]
 		dto.GoalsTotal = gc.Total
 		dto.GoalsMet = gc.Met
+		if n, err := strconv.ParseInt(t.ID, 10, 64); err == nil {
+			if sc, ok := scores[n]; ok {
+				dto.ScorePoints = sc.Points
+				dto.ScoreItems = sc.Items
+				dto.Rubrics = sc.Rubrics
+			}
+		}
 		dtos = append(dtos, dto)
 	}
 	writeJSON(w, 200, map[string]any{"tasks": dtos, "active": active})
@@ -1168,6 +1220,9 @@ type createTaskReq struct {
 	TimeoutSeconds int    `json:"timeout_seconds"`          // 任务级超时(秒);0/省略=不限时
 	Egress         string `json:"egress"`                   // 出口代理:''=跟随全局|'direct'=直连|'proxy'=走全局代理
 	DraftID        string `json:"draft_id,omitempty"`       // 新建任务上传的项目资料暂存 key；建任务后绑定到本任务
+	Scope          string `json:"scope,omitempty"`          // 测试范围：域名/IP/网段，逗号或换行分隔；空=该任务禁止任何网络动作
+	ScopeCompany   string `json:"scope_company,omitempty"`  // 范围归属的单位名（用于资产归因与审计）
+	RubricIDs      []int64 `json:"rubric_ids,omitempty"`    // 挂哪些评分标准集；空=按普通渗透任务跑，不算分
 }
 
 func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
@@ -1196,6 +1251,43 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("[task] 新建任务 #%s «%s» 目标: %s", t.ID, req.Description, req.Goal)
+	// 测试范围：建任务时写下的范围就是创建者的明确确认，直接落成 active 并绑定到本任务。
+	// 不经过 agent 自助申请的审批队列（那是给 agent 中途要扩范围用的），但一样留审计：
+	// 授权范围页能看到是谁、什么时候、写了什么理由确认的。
+	if scopeText := strings.TrimSpace(req.Scope); scopeText != "" {
+		if tid, err := strconv.ParseInt(t.ID, 10, 64); err == nil {
+			name := strings.TrimSpace(req.ScopeCompany)
+			if name == "" {
+				name = strings.TrimSpace(req.Name)
+			}
+			if name == "" {
+				name = "任务 " + t.ID
+			}
+			if cid, _, cerr := s.m.pg.Companies().UpsertCompany(name, ""); cerr != nil {
+				log.Printf("[task] 测试范围落库失败(单位=%s): %v", name, cerr)
+			} else if added, _, invalid, errs := s.m.pg.Companies().AddScopeConfirmed(
+				cid, splitScopeText(scopeText), "建任务时声明（创建者确认）", "task-create"); len(errs) > 0 || invalid > 0 {
+				log.Printf("[task] 测试范围部分无效(%d 条无效): %v", invalid, errs)
+			} else {
+				if err := s.m.pg.SetTaskCompany(tid, cid); err != nil {
+					log.Printf("[task] 绑定测试范围失败: %v", err)
+				}
+				log.Printf("[task] 测试范围落库: 新增 %d 条（单位 %s）", added, name)
+			}
+		}
+	}
+	// 评分标准：把选中的标准集实例化进本任务的 score_items。
+	// 不选就是普通渗透任务——没有评分项，报告里也不会出现评分一节。
+	if len(req.RubricIDs) > 0 {
+		if tid, err := strconv.ParseInt(t.ID, 10, 64); err == nil {
+			added, removed, serr := s.m.pg.SetTaskRubrics(tid, req.RubricIDs)
+			if serr != nil {
+				log.Printf("[task] 挂评分标准失败: %v", serr)
+			} else {
+				log.Printf("[task] 评分标准实例化: 新增 %d 条、清理 %d 条旧条目", added, removed)
+			}
+		}
+	}
 	// 绑定新建任务时上传的项目知识（授权书/范围/评分规则/已获取凭据等）到本任务——随后注入
 	// planner/worker system（确定性必读）；勾选「同时进知识库」的再入任务级 RAG 供语义检索。
 	if draft := strings.TrimSpace(req.DraftID); draft != "" {
@@ -2221,6 +2313,7 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 	md := report.Markdown(report.Input{
 		Title: t.Description, Goal: t.Goal, GeneratedAt: time.Now(),
 		AssetCounts: counts, Findings: findings,
+		Score: report.BuildScore(s.m.pg, taskIDOf(t)),
 	})
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	w.WriteHeader(200)

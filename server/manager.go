@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -17,7 +18,9 @@ import (
 	pgdb "antifox/db"
 	"antifox/enrich"
 	"antifox/guard"
+	"antifox/honeypot"
 	"antifox/intercept"
+	"antifox/scope"
 	"antifox/traffic"
 )
 
@@ -41,6 +44,8 @@ type Task struct {
 	FirstRunAt     int64                  `json:"first_run_at,omitempty"`
 	DeadlineAt     int64                  `json:"deadline_at,omitempty"`
 	Egress         string                 `json:"egress,omitempty"` // 出口代理:''=跟随全局|'direct'=直连|'proxy'=走全局代理
+	// StatusNote 是引擎判定停机（blocked）时写下的理由，直接透到前端任务列表。
+	StatusNote string                 `json:"status_note,omitempty"`
 	Store          *pgdb.ExplorationStore `json:"-"`
 	Guard          *guard.Guard           `json:"-"`
 	notify         chan struct{}
@@ -73,6 +78,9 @@ type Manager struct {
 	braveKey         string
 	tavilyKey        string
 	webSearchProxy   string
+	// scopeGates 缓存每个任务的授权范围判定器（代理层用）。按 taskID 复用，避免
+	// 代理的每一次请求都查库；TTL 由 scopeCache 自己管。
+	scopeGates sync.Map // int64 -> *scopeCache
 }
 
 // Settings keys the UI toggles at runtime.
@@ -153,6 +161,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 			log.Printf("[traffic] disabled: %v", err)
 		} else {
 			m.traffic = tr
+			m.InstallScopeGate() // RoE：代理层按任务授权范围拒绝越界目标
 			m.applyGlobalProxy() // 恢复持久化的全局出口代理(作 MITM 上游)
 			go func() {
 				log.Printf("[traffic] recording proxy on %s (set HTTP_PROXY=%s + trust _ca CA)", proxyAddr, tr.ProxyAddr())
@@ -165,6 +174,13 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	// Asset auto-completion engine (§5): HTTP probes routed through the recording
 	// proxy (via m.ProxyAddr, which honors the traffic-capture toggle).
 	m.trafficOn = pg.GetBool(settingTrafficCapture, false)
+	// 蜜罐签名库自检：签名库静默失效时"蜜罐识别"看起来正常（永远返回 clean），
+	// 这条日志是唯一能看出来的地方。
+	if honeypot.Healthy() {
+		log.Printf("[honeypot] 签名库就绪: %d 条", honeypot.Count())
+	} else {
+		log.Printf("[honeypot] 签名库加载失败，蜜罐识别不可用")
+	}
 	// Load persisted web-search config (default: off, ddgs).
 	m.webSearchOn = pg.GetBool(settingWebSearchOn, false)
 	if v, ok, _ := pg.GetSetting(settingWebSearchBackend); ok && v != "" {
@@ -458,7 +474,10 @@ func (m *Manager) HostTools() []actool.CoreTool {
 	if m.traffic == nil || !m.TrafficEnabled() {
 		return nil
 	}
-	return m.traffic.Tools()
+	tools := m.traffic.Tools()
+	// http_replay 与录制工具同生共死：没有录制就没有"以原始请求为基准"的重放。
+	tools = append(tools, m.replayTool())
+	return tools
 }
 
 func (m *Manager) Assets() *pgdb.AssetStore  { return m.assets }
@@ -472,6 +491,57 @@ func (m *Manager) ProxyAddr() string {
 		return ""
 	}
 	return m.traffic.ProxyAddr()
+}
+
+// ProxyURLForTask returns the recording-proxy URL carrying this task's credential,
+// so the proxy can tell whose traffic it is (RoE). Empty when capture is off.
+func (m *Manager) ProxyURLForTask(taskID int64) string {
+	if m.traffic == nil || !m.TrafficEnabled() {
+		return ""
+	}
+	return m.traffic.URLForTask(taskID)
+}
+
+// scopeChecker returns (and caches) the task's authorization-scope checker. Read
+// failures keep the previous value; never-loaded means "no scope declared" ⇒ allow
+// everything, matching pre-RoE behavior.
+func (m *Manager) scopeChecker(taskID int64) *scope.Checker {
+	if v, ok := m.scopeGates.Load(taskID); ok {
+		return v.(*scopeCache).get()
+	}
+	c := newScopeCache(m.pg, taskID)
+	actual, _ := m.scopeGates.LoadOrStore(taskID, c)
+	return actual.(*scopeCache).get()
+}
+
+// ScopeGate is the proxy-layer authorization gate (traffic.GateFunc). It judges a
+// single host against the same scope rows the text-layer Guard uses, so the two
+// enforcement points can never disagree about what is in scope.
+func (m *Manager) ScopeGate(taskID int64, host string) (string, bool) {
+	ck := m.scopeChecker(taskID)
+	if !ck.Enabled() {
+		return "", true
+	}
+	t := scope.Target{Kind: scope.KindDomain, Value: host, Raw: host}
+	if ip := net.ParseIP(host); ip != nil {
+		t.Kind = scope.KindIP
+		if ip.To4() == nil {
+			t.Value = ip.String()
+		}
+	}
+	if d := ck.Check(t); !d.Allow {
+		return d.Reason, false
+	}
+	return "", true
+}
+
+// InstallScopeGate wires the proxy-layer gate into the recording proxy (no-op when
+// traffic capture is off — there is no proxy, and thus no bypass to close).
+func (m *Manager) InstallScopeGate() {
+	if m.traffic == nil {
+		return
+	}
+	m.traffic.SetGate(m.ScopeGate)
 }
 
 // GlobalProxy returns the configured global egress proxy URL ("" = direct).
@@ -540,7 +610,8 @@ func unixOrZero(t *time.Time) int64 {
 	return t.Unix()
 }
 
-func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Interceptor) *Task {
+func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Interceptor, pg *pgdb.DB) *Task {
+	sc := newScopeCache(pg, pt.ID)
 	return &Task{
 		ID: strconv.FormatInt(pt.ID, 10), ExpID: pt.ExplorationID,
 		Name:        pt.Name,
@@ -549,7 +620,12 @@ func taskFromPG(pt *pgdb.Task, store *pgdb.ExplorationStore, ic *intercept.Inter
 		LLMProfileID:   pt.LLMProfileID,
 		TimeoutSeconds: pt.TimeoutSeconds, FirstRunAt: unixOrZero(pt.FirstRunAt), DeadlineAt: unixOrZero(pt.DeadlineAt),
 		Egress: pt.Egress,
-		Store:  store, Guard: guard.NewWithInterceptor(ic), notify: make(chan struct{}, 1),
+		StatusNote: pt.StatusNote,
+		Store:  store,
+		Guard: guard.NewScoped(ic, pt.ID, sc.get, func(taskID int64, tool string, targets []string, decision, rule, reason string) {
+			_ = pg.RecordScopeAudit(taskID, tool, targets, decision, rule, reason)
+		}),
+		notify: make(chan struct{}, 1),
 	}
 }
 
@@ -560,7 +636,7 @@ func (m *Manager) CreateTask(name, description, goal, egress string, llmProfileI
 	if err != nil {
 		return nil, err
 	}
-	t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor)
+	t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor, m.pg)
 	m.mu.Lock()
 	m.tasks[t.ID] = t
 	m.active = t.ID
@@ -603,7 +679,7 @@ func (m *Manager) LoadExisting() []*Task {
 		if _, ok := m.tasks[id]; ok {
 			continue
 		}
-		t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor)
+		t := taskFromPG(pt, m.pg.Exploration(pt.ExplorationID), m.interceptor, m.pg)
 		m.tasks[id] = t
 		loaded = append(loaded, t)
 	}

@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"antifox/engine/mcp"
@@ -42,13 +43,41 @@ func connectMCP(ctx context.Context, m *db.MCPServer) (mcpClient, error) {
 
 // mcpTimeout returns a context deadline for MCP connect+discovery. Uses the
 // server-level timeout_seconds when set, otherwise a generous default.
+//
+// 默认值从 90s 降到 25s：agent 每次 Execute 都会重连一次可见的 MCP，一个不回话的
+// server 会让 worker 在 initialize 上无限等待（实测：worker 领到意图后 CPU 0%、
+// 无任何活动，看起来像"任务卡死"）。宁可判定它坏了、跳过，也不能拖死 worker。
 func mcpTimeout(ctx context.Context, m *db.MCPServer) (context.Context, context.CancelFunc) {
-	dur := 90 * time.Second
+	dur := 25 * time.Second
 	if m.TimeoutSeconds > 0 {
 		dur = time.Duration(m.TimeoutSeconds) * time.Second
 	}
 	return context.WithTimeout(ctx, dur)
 }
+
+// mcpFailCache 记住最近连不上的 MCP（server 名 → 失败时刻），冷却期内直接跳过。
+// 没有这个缓存，3 个 worker 每轮都要各自等一遍超时，几轮下来任务就"看起来挂了"。
+var (
+	mcpFailCache sync.Map
+	mcpFailFor   = 10 * time.Minute
+)
+
+func mcpRecentlyFailed(name string) bool {
+	v, ok := mcpFailCache.Load(name)
+	if !ok {
+		return false
+	}
+	t, ok := v.(time.Time)
+	if !ok || time.Since(t) > mcpFailFor {
+		mcpFailCache.Delete(name)
+		return false
+	}
+	return true
+}
+
+func markMCPFailed(name string) { mcpFailCache.Store(name, time.Now()) }
+
+func clearMCPFailed(name string) { mcpFailCache.Delete(name) }
 
 // discoverAndCacheMCP connects to one MCP, lists its tools, persists the tool cache,
 // and saves the health status row (ok | error + message) so the UI shows whether the
@@ -58,12 +87,14 @@ func (s *Server) discoverAndCacheMCP(ctx context.Context, m *db.MCPServer) error
 	defer cancel()
 	cl, err := connectMCP(cctx, m)
 	if err != nil {
+		markMCPFailed(m.Name)
 		s.m.pg.SaveMCPHealth(m.ID, "error", err.Error())
 		return err
 	}
 	defer cl.Close()
 	ts, err := cl.Tools(cctx)
 	if err != nil {
+		markMCPFailed(m.Name)
 		s.m.pg.SaveMCPHealth(m.ID, "error", err.Error())
 		return err
 	}
@@ -74,6 +105,7 @@ func (s *Server) discoverAndCacheMCP(ctx context.Context, m *db.MCPServer) error
 	if err := s.m.pg.SaveMCPTools(m.ID, tools); err != nil {
 		return err
 	}
+	clearMCPFailed(m.Name)
 	s.m.pg.SaveMCPHealth(m.ID, "ok", "")
 	log.Printf("[mcp] %s 发现 %d 个工具并已缓存", m.Name, len(tools))
 	return nil

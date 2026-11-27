@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"time"
 )
 
 // StreamEventType enumerates the normalized streaming events every adapter
@@ -65,6 +66,15 @@ type Config struct {
 	// negative disables retrying. Only the pre-stream phase is retried (safe);
 	// a mid-stream drop is surfaced as an error.
 	MaxRetries int
+	// EmptyRetries bounds how many times a completed-but-empty response is
+	// re-requested. 0 = default 2; negative disables the empty-response retry.
+	EmptyRetries int
+	// EmptyInterval, when >0, replaces the exponential backoff between
+	// empty-response retries with a fixed wait.
+	EmptyInterval time.Duration
+	// RetryInterval, when >0, replaces the equal-jitter exponential backoff
+	// between connect retries with a fixed wait (the "重试与退避" page's knob).
+	RetryInterval time.Duration
 	// RateLimit, when set, bounds the request rate shared across every caller of
 	// the built Provider (per-second and/or per-minute). Retries do not count.
 	RateLimit *RateLimit
@@ -90,6 +100,37 @@ func (c Config) retries() int {
 		return 0
 	}
 	return c.MaxRetries
+}
+
+// emptyRetries returns the effective empty-response retry count (0 → default 2;
+// negative → 0). Separate from retries(): an empty-response retry re-sends the
+// whole prompt, so it is worth tuning apart from network-level retries.
+func (c Config) emptyRetries() int {
+	if c.EmptyRetries == 0 {
+		return emptyResponseRetries
+	}
+	if c.EmptyRetries < 0 {
+		return 0
+	}
+	return c.EmptyRetries
+}
+
+// retryDelay returns the wait before retry number attempt (0-based): the fixed
+// RetryInterval when configured, otherwise the equal-jitter exponential ladder.
+func (c Config) retryDelay(attempt int) time.Duration {
+	if c.RetryInterval > 0 {
+		return c.RetryInterval
+	}
+	return backoffDelay(attempt)
+}
+
+// emptyDelay is retryDelay for the empty-response layer (its own fixed interval
+// when configured, otherwise the same exponential ladder).
+func (c Config) emptyDelay(attempt int) time.Duration {
+	if c.EmptyInterval > 0 {
+		return c.EmptyInterval
+	}
+	return backoffDelay(attempt)
 }
 
 // Provider produces a completion, either streamed (Stream) or in a single
