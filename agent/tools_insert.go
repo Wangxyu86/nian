@@ -478,7 +478,9 @@ func (t *ToolSet) listCompanies() actool.CoreTool {
 		"list_companies",
 		"列出资产库中的【企业/公司】及其资产范围(scope)与已归属资产数。用于查看有哪些公司、"+
 			"拿到 company_id（insert_assets 关联 app、list_assets 按 company_id 过滤时用）。"+
-			"可选 search 按公司名模糊过滤(不区分大小写)，留空返回全部。",
+			"可选 search 按公司名模糊过滤(不区分大小写)，留空返回全部。"+
+			"注意：这里返回的 scope 是**该公司历史上被批准过的全部范围**（跨任务累积），"+
+			"不等于本任务的授权范围；本任务能打哪里只看任务声明的范围，越界会被拦截。",
 		obj(map[string]any{
 			"search": str("按公司名模糊过滤(可选，不区分大小写)；留空返回全部"),
 		}),
@@ -512,7 +514,11 @@ func (t *ToolSet) listCompanies() actool.CoreTool {
 				}
 				out = append(out, companyOut{ID: c.ID, Name: c.Name, AssetCount: c.AssetCount, Scope: scope})
 			}
-			return jsonResult(map[string]any{"count": len(out), "companies": out})
+			return jsonResult(map[string]any{
+				"count":      len(out),
+				"companies":  out,
+				"scope_note": "上述 scope 是公司历史累积范围，不代表本任务已获授权；本任务的授权范围以任务声明为准，越界请求会被 hook 拦截并提示申请。",
+			})
 		},
 	)
 }
