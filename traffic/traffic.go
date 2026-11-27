@@ -6,6 +6,7 @@ package traffic
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
@@ -27,6 +28,7 @@ import (
 	"antifox/db"
 	"antifox/engine/permission"
 	actool "antifox/engine/tool"
+	"antifox/proxyauth"
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
 	_ "modernc.org/sqlite"
 )
@@ -83,7 +85,18 @@ type Traffic struct {
 	// reason; connections to them are tunneled transparently (fail-open) so the
 	// request still reaches the target — unrecorded — instead of being killed.
 	pass sync.Map // hostname(string) -> struct{}
+	// secret 是代理凭证的签发密钥，启动时随机生成、不落盘：进程重启后旧凭证自动
+	// 失效，正好和"代理地址也是启动时才知道"的语义一致。
+	secret []byte
+	// gate 是网络层的授权范围判定（任务 + 目标主机 → 放行/拒绝理由）。由 server
+	// 按任务注入；nil 表示不判定（与关闭 RoE 的旧行为一致）。用 atomic 是为了让
+	// UI 上改完范围立刻生效，不必停代理。
+	gate atomic.Pointer[GateFunc]
 }
+
+// GateFunc 判定 taskID 是否有权访问 host。allow=false 时 reason 会写进 403 响应，
+// 让 agent 知道"被拦了、为什么"，而不是拿到一个空错误反复重试。
+type GateFunc func(taskID int64, host string) (reason string, allow bool)
 
 // Open initializes the traffic tree, blob store and SQLite index under dir.
 func Open(dir, addr string) (*Traffic, error) {
@@ -106,7 +119,12 @@ func Open(dir, addr string) (*Traffic, error) {
 		db.Close()
 		return nil, err
 	}
-	t := &Traffic{dir: dir, addr: addr, db: db}
+	sec := make([]byte, 32)
+	if _, err := rand.Read(sec); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("generate proxy secret: %w", err)
+	}
+	t := &Traffic{dir: dir, addr: addr, db: db, secret: sec}
 	// Trigram body index (guarded): powers full-text 正文搜索 + step↔exchange
 	// correlation. If FTS5 is unavailable we degrade to metadata-only search rather
 	// than refusing to open the store.
@@ -160,6 +178,52 @@ func (t *Traffic) ProxyAddr() string {
 		return "http://127.0.0.1" + t.addr
 	}
 	return "http://" + t.addr
+}
+
+// URLForTask 返回带本任务代理凭证的地址，形如
+// http://task-<id>:<hmac>@127.0.0.1:<port>。agent 的 HTTP_PROXY / WebFetchProxy 用它，
+// 代理据此判定这条流量属于哪个任务、该任务能否访问目标。
+func (t *Traffic) URLForTask(taskID int64) string {
+	base := t.ProxyAddr()
+	if taskID <= 0 || len(t.secret) == 0 {
+		return base
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return base
+	}
+	user, pass := proxyauth.UserAndPass(t.secret, taskID)
+	u.User = url.UserPassword(user, pass)
+	return u.String()
+}
+
+// SetGate 安装网络层授权判定；传 nil 清除（恢复只录制不拦截）。
+func (t *Traffic) SetGate(fn GateFunc) {
+	if fn == nil {
+		t.gate.Store(nil)
+		return
+	}
+	t.gate.Store(&fn)
+}
+
+// verdict 判定一次代理请求：返回 (taskID, 拒绝理由, 是否放行)。
+// 凭证缺失或解析不出 = 无归属流量（UI 重发、未绑定任务的对话），放行；
+// 解析得出但 HMAC 不匹配 = 伪造，直接拒绝。
+func (t *Traffic) verdict(h http.Header, host string) (int64, string, bool) {
+	id, tok, ok := proxyauth.Parse(h.Get("Proxy-Authorization"))
+	proxyauth.StripHeader(h) // 放行与否都不能把这个头转发给目标
+	if !ok {
+		return 0, "", true
+	}
+	if len(t.secret) == 0 || !proxyauth.Verify(t.secret, id, tok) {
+		return id, "代理凭证校验失败（凭证伪造或进程已重启，请重新下发任务环境）", false
+	}
+	g := t.gate.Load()
+	if g == nil {
+		return id, "", true
+	}
+	reason, allow := (*g)(id, host)
+	return id, reason, allow
 }
 
 // SetUpstream points every captured target request at a global egress proxy
@@ -220,6 +284,50 @@ func (s *sink) Response(f *mproxy.Flow) {
 		return
 	}
 	s.t.record(f)
+}
+
+// Requestheaders 是网络层的授权范围闸门 —— 文本层 Guard 之外的最后一道。
+//
+// 为什么需要它：agent 可以把目标拼进变量、写进脚本、编码成 base64，文本匹配
+// 永远有绕过路径；但流量要出去就得经过这里（HTTP_PROXY 指向本代理）。
+//
+// 判定点在"请求发往目标之前"：attacker 遍历 addon 调完 Requestheaders 后，只要
+// Response 非 nil 就直接回给客户端、不连目标（go-mitmproxy attacker.go:522-528）。
+//
+// 已知边界：CONNECT 阶段的 Requestheaders 不会被 entry.go 检查（entry.go:236-244
+// 调完就建隧道），所以这里只拦解密后的 HTTP 请求 —— 对 HTTPS 足够（MITM 会解密
+// 每个请求再转），对纯 TCP（ssh/mysql 等非 HTTP 代理流量）不生效，那部分靠
+// 文本层 Guard 兜底。
+func (s *sink) Requestheaders(f *mproxy.Flow) {
+	if f.Request == nil || f.Request.Method == http.MethodConnect {
+		return // CONNECT 在这里设 Response 无效，交给解密后的请求判定
+	}
+	host := f.Request.URL.Hostname()
+	if host == "" && f.Request.URL.Host != "" {
+		host = hostOnly(f.Request.URL.Host)
+	}
+	taskID, reason, allow := s.t.verdict(f.Request.Header, host)
+	if allow {
+		return
+	}
+	if reason == "" {
+		reason = "目标不在该任务的授权范围内"
+	}
+	log.Printf("[traffic] 授权范围拒绝 task=%d → %s：%s", taskID, host, reason)
+	body := "403 授权范围拒绝\n" +
+		"目标: " + host + "\n" +
+		"原因: " + reason + "\n\n" +
+		"这个请求没有发往目标。请回到靶标范围内推进；若该单位/网段确属授权范围，" +
+		"用 add_company_scope 提交申请（写明 ICP 备案或单位确认依据），人工批准后重试。\n"
+	f.Response = &mproxy.Response{
+		StatusCode: http.StatusForbidden,
+		Header: http.Header{
+			"Content-Type":    []string{"text/plain; charset=utf-8"},
+			"Content-Length":  []string{strconv.Itoa(len(body))},
+			"X-Antifox-Scope": []string{"denied"},
+		},
+		Body: []byte(body),
+	}
 }
 
 // RequestError fires when a request through an established MITM tunnel fails. If

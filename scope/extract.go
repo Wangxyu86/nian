@@ -1,0 +1,266 @@
+package scope
+
+import (
+	"encoding/json"
+	"net"
+	"regexp"
+	"strings"
+)
+
+// 从工具调用中提取网络目标所用的正则。刻意保持保守：宁可漏检（交给人工审批
+// 兜底），也不要把「报告正文里提到的域名」当成攻击目标——历史上拦截规则
+// 就因为对 Write 工具的正文做正则匹配而产生大量误报。
+var (
+	reURL     = regexp.MustCompile(`(?i)\bhttps?://[^\s'"<>()\[\]{}|;,*]+`)
+	reIPv4    = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b`)
+	reHostArg = regexp.MustCompile(`(?i)(?:^|[\s=])(?:--?(?:host|hosts|target|targets|url|uri|domain|domain-list|u|H)=?)([a-z0-9._:-]+)`)
+	reDomain  = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,24})\b`)
+	// reNetVerb 判定这条命令是否真的在发起网络请求。裸域名只有在此命中时才被当作
+	// 目标——否则 `cat report.md`、`python x.py` 这类本地文件路径会被误判成域名，
+	// 造成「在授权范围内执行本地命令却被拒」的反向误报。
+	reNetVerb = regexp.MustCompile(`(?i)\b(curl|wget|nmap|nc|ncat|netcat|telnet|dig|nslookup|host|ssh|scp|sftp|ftp|sqlmap|nuclei|ffuf|gobuster|dirb|dirsearch|hydra|medusa|masscan|ping|traceroute|tracepath|openssl|redis-cli|mongo|mysql|psql|smbclient|rpcclient|enum4linux|nikto|whatweb|wfuzz|httpx|subfinder|amass|dnsx|naabu)\b`)
+)
+
+// hasNetVerb 报告命令里是否出现了发起网络请求的客户端。
+func hasNetVerb(text string) bool { return reNetVerb.MatchString(text) }
+
+// fileLikeExt 是「看着像域名、其实是文件」的常见扩展名。注意其中 zip/sh/sql/py/go/png
+// 等都是真实的 gTLD，所以不能指望 publicsuffix 把它们剔掉。
+var fileLikeExt = map[string]bool{
+	"zip": true, "tar": true, "gz": true, "tgz": true, "bz2": true, "xz": true, "7z": true, "rar": true,
+	"txt": true, "md": true, "log": true, "conf": true, "cfg": true, "ini": true, "yml": true, "yaml": true,
+	"json": true, "xml": true, "csv": true, "sql": true, "db": true, "sqlite": true, "bak": true, "old": true,
+	"php": true, "jsp": true, "asp": true, "aspx": true, "html": true, "htm": true, "js": true, "css": true,
+	"png": true, "jpg": true, "jpeg": true, "gif": true, "svg": true, "pdf": true, "doc": true, "docx": true,
+	"xls": true, "xlsx": true, "ppt": true, "pptx": true, "sh": true, "py": true, "pl": true, "rb": true,
+	"go": true, "java": true, "war": true, "jar": true, "bin": true, "exe": true, "dll": true, "so": true,
+	"ko": true, "img": true, "iso": true, "ova": true, "tmp": true, "swp": true, "lock": true,
+}
+
+// looksLikeFileName 判断一个「像域名」的 token 其实是文件/字典项。
+// 代价：真有 example.zip 这样的域名会被漏检——可接受，代理层与人工审批仍然兜底。
+func looksLikeFileName(tok string) bool {
+	i := strings.LastIndexByte(tok, '.')
+	if i <= 0 || i == len(tok)-1 {
+		return false
+	}
+	return fileLikeExt[strings.ToLower(tok[i+1:])]
+}
+
+
+// networkToolHints 命中的工具名会做目标提取。其余工具（Write/Read/Edit 等）
+// 一律跳过：它们不发起网络请求，正文里的域名不构成攻击行为。
+var networkToolHints = []string{
+	"bash", "shell", "http", "fetch", "request", "browse", "navigate",
+	"scan", "nmap", "curl", "wget", "probe", "screenshot", "crawl",
+	"sqlmap", "nuclei", "ffuf", "gobuster", "dirsearch",
+}
+
+// IsNetworkTool 判断该工具是否可能发起网络请求。
+func IsNetworkTool(name string) bool {
+	n := strings.ToLower(name)
+	for _, h := range networkToolHints {
+		if strings.Contains(n, h) {
+			return true
+		}
+	}
+	return false
+}
+
+// 明确跳过的本地别名。
+var ignoredHosts = map[string]bool{
+	"localhost": true, "localhost.localdomain": true, "ip6-localhost": true,
+}
+
+// 判定用的忽略后缀（软件源 / CDN / 包管理 / LLM 网关 / 本地）。
+var ignoredSuffixes = []string{
+	"localhost", "local", "internal", "invalid", "test", "example",
+	"debian.org", "kali.org", "ubuntu.com", "archlinux.org", "alpinelinux.org",
+	"pythonhosted.org", "pypi.org", "npmjs.org", "npmjs.com", "golang.org", "go.dev",
+	"proxy.golang.org", "sum.golang.org", "crates.io", "rubygems.org", "maven.org",
+	"cloudflare.com", "jsdelivr.net", "unpkg.com", "cdnjs.com",
+	"google.com", "googleapis.com", "gstatic.com", "microsoft.com", "windowsupdate.com",
+	"openai.com", "anthropic.com", "volces.com", "aliyuncs.com",
+	"github.com", "githubusercontent.com", "gitlab.com", "gitee.com", "bitbucket.org",
+}
+
+func ignoredHost(host string) bool {
+	h := strings.ToLower(strings.Trim(host, "[]"))
+	if h == "" {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		return ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast()
+	}
+	if ignoredHosts[h] {
+		return true
+	}
+	for _, s := range ignoredSuffixes {
+		if h == s || strings.HasSuffix(h, "."+s) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsInfrastructure 报告该目标是否为执行环境自身的公共基础设施（软件源、CDN、
+// 包仓库、LLM 网关、本机回环等）。
+//
+// 这类目标不是「被攻击资产」：agent 查资料、装依赖、调 LLM 都要用到它们，
+// 允许访问不等于越界；但它们仍会写进审计，便于事后区分「打靶标」和「查资料」。
+// 判定下移到 Checker 而不是在提取阶段丢弃，是为了让显式授权的回环/内网地址
+// （比如本地靶场 127.0.0.1）也能被规则命中并被审计到——早先的实现在提取阶段
+// 就把它们扔了，导致对本地靶场的全部动作在审计里完全不可见。
+func IsInfrastructure(t Target) bool {
+	if t.Kind == KindCIDR {
+		_, n, err := net.ParseCIDR(t.Value)
+		if err != nil {
+			return false
+		}
+		return ignoredHost(n.IP.String())
+	}
+	return ignoredHost(t.Value)
+}
+
+// Targets 从一段命令文本中提取目标（域名/IP/CIDR），去重并按出现顺序返回。
+func Targets(text string) []Target {
+	seen := map[string]bool{}
+	var out []Target
+	add := func(t Target) {
+		k := t.Kind + "|" + t.Value
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		out = append(out, t)
+	}
+
+	// 1) 显式 URL：取 host。
+	for _, m := range reURL.FindAllString(text, -1) {
+		host := urlHost(m)
+		if ip := net.ParseIP(host); ip != nil {
+			add(Target{Kind: KindIP, Value: ip.String(), Raw: m})
+			continue
+		}
+		if d := NormalizeDomain(host); d != "" {
+			add(Target{Kind: KindDomain, Value: d, Raw: host})
+		}
+	}
+
+	// 2) 显式主机参数：--host x / -u x / -target x。
+	for _, m := range reHostArg.FindAllStringSubmatch(text, -1) {
+		v := strings.TrimSpace(m[1])
+		if v == "" {
+			continue
+		}
+		if _, ipnet, err := net.ParseCIDR(v); err == nil {
+			add(Target{Kind: KindCIDR, Value: ipnet.String(), Raw: v})
+			continue
+		}
+		if ip := net.ParseIP(v); ip != nil {
+			add(Target{Kind: KindIP, Value: ip.String(), Raw: v})
+			continue
+		}
+		if d := NormalizeDomain(v); d != "" {
+			add(Target{Kind: KindDomain, Value: d, Raw: v})
+		}
+	}
+
+	// 3) 裸 IP / CIDR。
+	for _, m := range reIPv4.FindAllString(text, -1) {
+		if _, ipnet, err := net.ParseCIDR(m); err == nil {
+			add(Target{Kind: KindCIDR, Value: ipnet.String(), Raw: m})
+			continue
+		}
+		if ip := net.ParseIP(m); ip != nil {
+			add(Target{Kind: KindIP, Value: ip.String(), Raw: m})
+		}
+	}
+
+	// 4) 裸域名。只在命令确实发起网络请求时才收，否则本地文件路径（report.md、
+	//    payload.zip）会被当成域名。
+	if !hasNetVerb(text) {
+		return out
+	}
+	for _, m := range reDomain.FindAllString(text, -1) {
+		// NormalizeDomain 走 PSL：非 ICANN 后缀（file.tar.gz、v1.2.3）会返回空串。
+		d := NormalizeDomain(m)
+		if d == "" {
+			continue
+		}
+		// 字典项/文件名也长得像域名，而 .zip/.sh/.sql 里好几个本身就是合法 gTLD，
+		// 光靠 PSL 挡不住。实测：`for p in robot admin backup.zip; do curl ...`
+		// 里的 backup.zip 被当成「范围外主机」，整轮口令爆破被直接掐掉。
+		// 宁可漏检（还有代理层和人工审批兜底），也不能把文件名当目标。
+		if looksLikeFileName(m) {
+			continue
+		}
+		add(Target{Kind: KindDomain, Value: d, Raw: m})
+	}
+
+	return out
+}
+
+func urlHost(u string) string {
+	s := u
+	if i := strings.Index(s, "://"); i >= 0 {
+		s = s[i+3:]
+	}
+	if i := strings.IndexAny(s, "/?#"); i >= 0 {
+		s = s[:i]
+	}
+	if i := strings.LastIndex(s, "@"); i >= 0 {
+		s = s[i+1:]
+	}
+	if h, _, ok := strings.Cut(s, ":"); ok {
+		s = h
+	}
+	return strings.Trim(s, "[]")
+}
+
+// FromToolInput 根据工具名与入参提取目标。
+func FromToolInput(toolName string, input json.RawMessage) []Target {
+	if !IsNetworkTool(toolName) {
+		return nil
+	}
+	cmd := commandText(input)
+	if strings.TrimSpace(cmd) == "" {
+		return nil
+	}
+	return Targets(cmd)
+}
+
+// commandText 尽力取出「真正会执行/请求的内容」。
+func commandText(input json.RawMessage) string {
+	if len(input) == 0 {
+		return ""
+	}
+	var m map[string]any
+	if err := json.Unmarshal(input, &m); err != nil {
+		return string(input)
+	}
+	// 常见字段优先级：命令本身 > URL > 目标列表。
+	for _, k := range []string{"command", "cmd", "text", "script", "url", "uri", "target", "host", "endpoint"} {
+		if v, ok := m[k]; ok {
+			if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+				return s
+			}
+		}
+	}
+	for _, k := range []string{"targets", "hosts", "urls"} {
+		if v, ok := m[k]; ok {
+			if arr, ok := v.([]any); ok {
+				var parts []string
+				for _, a := range arr {
+					if s, ok := a.(string); ok {
+						parts = append(parts, s)
+					}
+				}
+				if len(parts) > 0 {
+					return strings.Join(parts, " ")
+				}
+			}
+		}
+	}
+	return ""
+}

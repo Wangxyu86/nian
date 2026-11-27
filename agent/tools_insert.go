@@ -3,12 +3,23 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"net/url"
 	"strings"
 
 	actool "antifox/engine/tool"
 	"antifox/db"
+	"antifox/honeypot"
 	"antifox/knowledge"
 )
+
+// assetHost 取 URL 的主机部分，取不到返回空串（蜜罐签名匹配用）。
+func assetHost(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}
 
 // =====================================================================
 // Unified asset insertion tools
@@ -185,6 +196,10 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 
 			var results []result
 			var errs []errEntry
+			// 蜜罐体检结果：只做静态签名匹配（不额外发包），只提示不阻断。
+			// 理由见 honeypot 包注释：山东评分标准没有"避开蜜罐"这一项，
+			// 反而有"被溯源到攻击队员/资源扣 500 分"，误判一条真资产损失更大。
+			var hpWarn []map[string]any
 
 			for i, item := range a.Assets {
 				typ := strings.TrimSpace(item.Type)
@@ -278,29 +293,58 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 				results = append(results, result{Index: i, ID: id, Type: typ})
 				t.writes.Assets++
 				t.anchorOwner(id)
+
+				// 蜜罐体检：对带 URL 的资产跑一次静态签名匹配。
+				// 命中不阻断——只在结果里回一条警告，让 planner 自己决定
+				// 要不要继续在这条线上投入（漏报比误报代价更高，所以这里不做拒绝）。
+				if item.URL != "" && (typ == "service" || typ == "endpoint") {
+					if hp := honeypot.Classify(honeypot.Asset{
+						URL:          item.URL,
+						Host:         assetHost(item.URL),
+						PageTitle:    item.PageTitle,
+						Technologies: item.Technologies,
+					}); hp.Verdict != honeypot.VerdictClean {
+						hpWarn = append(hpWarn, map[string]any{
+							"asset_id": id,
+							"url":      item.URL,
+							"verdict":  string(hp.Verdict),
+							"score":    hp.Score,
+							"evidence": hp.Evidence,
+							"note":     "疑似蜜罐：请先人工确认是否为真资产，不要仅凭此标记放弃得分项",
+						})
+					}
+				}
 			}
 
-			return jsonResult(map[string]any{
+			out := map[string]any{
 				"results": results,
 				"errors":  errs,
-			})
+			}
+			if len(hpWarn) > 0 {
+				out["honeypot_warnings"] = hpWarn
+			}
+			return jsonResult(out)
 		},
 	)
 }
 
-// addCompanyScope writes to company_scope table and triggers asset attribution.
+// addCompanyScope 提交「范围扩展申请」。它不再直接写 company_scope：
+// 新范围必须由人类在界面上批准后才进入攻击准入判定。
 func (t *ToolSet) addCompanyScope() actool.CoreTool {
 	return writeTool(
 		"add_company_scope",
-		"把根域名/IP/IP段(CIDR)加入某公司的【资产范围】——加入后系统自动认领所有命中的资产(现有+未来)。\n"+
-			"公司名唯一：company 不存在则新建，已存在则复用(只把范围并进去)。\n"+
+		"为某公司提交【授权范围扩展申请】（根域名 / IP / CIDR）。\n"+
+			"公司名唯一：company 不存在则新建，已存在则复用。\n"+
+			"**本工具不直接生效**：提交后进入待审批队列，人类批准前，安全边界仍会把对该范围的\n"+
+			"工具调用判为越界并阻断。不要为了绕过阻断而反复提交同一范围——重复申请会被人工驳回。\n"+
+			"reason 是审批的主要依据，必须写清归属关系（ICP 备案号与备案主体 / 单位确认 / 证书 SAN / ASN / 上级单位文件）。\n"+
+			"仅在以下情况申请：评分规则或授权书明确允许攻击该资产（如事业单位的下属单位）。\n"+
 			"scope 一行一条，支持：根域名 / 单个 IP / CIDR 网段(如 1.2.3.0/24)。\n"+
-			"务必给 reason 说明归属依据(whois/证书/ASN 等)。\n"+
 			"护栏：拒绝裸 TLD 与过宽网段(IPv4<=/16、IPv6<=/32)，非法行会被跳过并在 errors 返回。",
 		obj(map[string]any{
 			"company": str("公司名(不存在则新建、存在则复用；名称唯一)"),
-			"scope":   str("资产范围，一行一条：根域名 / IP / CIDR"),
-			"reason":  str("归属依据(证据/来源)，务必填写"),
+			"scope":   str("申请纳入的授权范围，一行一条：根域名 / IP / CIDR"),
+			"reason":  str("归属依据(ICP备案/单位确认/证书/ASN)，审批人据此判断，务必填写"),
 			"logo":    str("公司图标 URL(可选；仅新建公司时生效)"),
 		}, "company", "scope"),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
@@ -323,13 +367,24 @@ func (t *ToolSet) addCompanyScope() actool.CoreTool {
 			if err != nil {
 				return actool.Errorf("创建/获取公司失败: " + err.Error()), nil
 			}
-			lines := splitLines(a.Scope)
-			added, skipped, invalid, errMsgs := t.cs.AddScope(companyID, lines, a.Reason)
+			var pending []map[string]any
+			var errMsgs []string
+			for _, ln := range splitLines(a.Scope) {
+				req, rerr := t.cs.RequestScope(t.taskID, companyID, ln, a.Reason)
+				if rerr != nil {
+					errMsgs = append(errMsgs, rerr.Error())
+					continue
+				}
+				pending = append(pending, map[string]any{
+					"request_id": req.ID, "kind": req.Kind, "value": req.Value, "status": req.Status,
+				})
+			}
 			out := map[string]any{
 				"company_id": companyID,
-				"added":      added,
-				"skipped":    skipped,
-				"invalid":    invalid,
+				"status":     "pending_human_approval",
+				"submitted":  len(pending),
+				"requests":   pending,
+				"note":       "申请已提交，等待人工审批。批准前对该范围的目标仍会被安全边界阻断。",
 			}
 			if len(errMsgs) > 0 {
 				out["errors"] = errMsgs

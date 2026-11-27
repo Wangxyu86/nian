@@ -1,0 +1,228 @@
+// Package scope 实现攻击授权范围（RoE，Rules of Engagement）的判定层。
+//
+// 背景：antifox/artex 上游把内核级的 RoE 授权范围强制移除后，目标是否可攻击
+// 完全依赖模型在一个 48KB 的提示词里自我约束。实测后果是任务会漂移到靶标之外
+// 的资产（例如靶标是某教育局站点，最后打到了同网段/同主体的无关站点并提交成果），
+// 这类成果在演习评分中不计分，甚至触发违规减分。
+//
+// 本包只做一件事：给定「一次工具调用里出现的网络目标」，判断它是否落在
+// 「已由人工确认的授权范围」内。判定本身是纯函数、无 IO，便于单测；范围的
+// 加载与审计由调用方（guard / server）负责。
+package scope
+
+import (
+	"fmt"
+	"net"
+	"strings"
+
+	"golang.org/x/net/publicsuffix"
+)
+
+// 规则与目标的种类。
+const (
+	KindDomain = "domain"
+	KindIP     = "ip"
+	KindCIDR   = "cidr"
+)
+
+// Rule 是一条已确认的授权范围规则。Domain 与 Net 二者择一。
+type Rule struct {
+	Kind   string
+	Domain string     // kind=domain：已归一化的可注册域名（root domain）
+	Net    *net.IPNet // kind=ip|cidr：归一化后的网段（单 IP 为 /32 或 /128）
+	Raw    string     // 原始输入，用于审计展示
+}
+
+// Target 是从一次工具调用中提取出的网络目标。
+type Target struct {
+	Kind  string // domain | ip | cidr
+	Value string // domain：root domain；ip：点分十进制；cidr：x.x.x.x/nn
+	Raw   string // 命令里出现的原文
+}
+
+// Decision 是一次判定结果。
+type Decision struct {
+	Allow  bool
+	Rule   string // 命中的规则（未命中为空）
+	Reason string // 拒绝原因（命中时为空）
+}
+
+// Checker 持有某任务当前有效的授权范围。
+//
+// 零值（或 Enabled()==false）表示「该任务没有声明授权范围」——此时一律放行，
+// 保持与改造前完全一致的行为，避免把未配置 scope 的既有用户锁死。
+type Checker struct {
+	enabled bool
+	rules   []Rule
+}
+
+// New 用一组规则构造 Checker。规则为空 → 未启用（全部放行）。
+func New(rules []Rule) *Checker {
+	return &Checker{enabled: len(rules) > 0, rules: rules}
+}
+
+// Enabled 报告是否启用了强制判定。
+func (c *Checker) Enabled() bool { return c != nil && c.enabled }
+
+// Rules 返回当前规则快照（只读用途）。
+func (c *Checker) Rules() []Rule {
+	if c == nil {
+		return nil
+	}
+	return c.rules
+}
+
+// Check 判断单个目标是否在授权范围内。
+func (c *Checker) Check(t Target) Decision {
+	if !c.Enabled() {
+		return Decision{Allow: true, Rule: "scope-disabled"}
+	}
+	for _, r := range c.rules {
+		if matchRule(r, t) {
+			return Decision{Allow: true, Rule: describe(r)}
+		}
+	}
+	// 未命中规则，但属于公共基础设施（软件源/CDN/包仓库/LLM 网关/本机回环）：
+	// 放行，但把原因写清楚，审计里能区分「打靶标」与「查资料」。
+	if IsInfrastructure(t) {
+		return Decision{Allow: true, Rule: "infra:" + t.Value}
+	}
+	return Decision{Allow: false, Reason: "目标不在任务授权范围内: " + t.Value}
+}
+
+// CheckAll 对一组目标做判定，返回第一个拒绝结果（全部通过则 Allow）。
+func (c *Checker) CheckAll(ts []Target) (Decision, Target) {
+	for _, t := range ts {
+		if d := c.Check(t); !d.Allow {
+			return d, t
+		}
+	}
+	return Decision{Allow: true}, Target{}
+}
+
+func matchRule(r Rule, t Target) bool {
+	switch {
+	case r.Kind == KindDomain && t.Kind == KindDomain:
+		rd := strings.ToLower(strings.TrimSpace(r.Domain))
+		td := strings.ToLower(strings.TrimSpace(t.Value))
+		if rd == "" || td == "" {
+			return false
+		}
+		// 规则存的是 root domain；目标归一化后也是 root domain，因此等价即命中。
+		if rd == td {
+			return true
+		}
+		// 容错：规则被写成具体子域时，允许其覆盖同名子域树。
+		return strings.HasSuffix(td, "."+rd)
+	case (r.Kind == KindIP || r.Kind == KindCIDR) && t.Kind == KindIP:
+		if r.Net == nil {
+			return false
+		}
+		ip := net.ParseIP(t.Value)
+		return ip != nil && r.Net.Contains(ip)
+	case (r.Kind == KindIP || r.Kind == KindCIDR) && t.Kind == KindCIDR:
+		// 目标是一个网段（如 nmap 10.0.0.0/24）：要求它被某条规则完整覆盖。
+		_, tn, err := net.ParseCIDR(t.Value)
+		if err != nil || r.Net == nil {
+			return false
+		}
+		// 目标网段必须完整落在规则网段内：首地址与末地址都被包含。
+		return r.Net.Contains(tn.IP.Mask(tn.Mask)) && r.Net.Contains(lastIP(tn))
+	}
+	return false
+}
+
+func lastIP(n *net.IPNet) net.IP {
+	ip := make(net.IP, len(n.IP))
+	copy(ip, n.IP)
+	for i := range ip {
+		ip[i] |= ^n.Mask[i]
+	}
+	return ip
+}
+
+func describe(r Rule) string {
+	if r.Kind == KindDomain {
+		return "domain:" + r.Domain
+	}
+	if r.Net != nil {
+		return r.Kind + ":" + r.Net.String()
+	}
+	return r.Kind + ":" + r.Raw
+}
+
+// ParseRule 把一行范围文本解析成 Rule。与 db.ParseScopeLine 的护栏保持一致：
+// 拒绝裸 TLD、拒绝过宽网段（IPv4 </16、IPv6 </32）。
+func ParseRule(line string) (Rule, error) {
+	raw := strings.TrimSpace(line)
+	if raw == "" {
+		return Rule{}, fmt.Errorf("空行")
+	}
+	s := raw
+	if i := strings.Index(s, "://"); i >= 0 {
+		s = s[i+3:]
+	}
+	if _, ipnet, err := net.ParseCIDR(s); err == nil {
+		ones, bits := ipnet.Mask.Size()
+		if bits == 32 && ones < 16 {
+			return Rule{}, fmt.Errorf("网段过宽(IPv4 需 >= /16): %s", raw)
+		}
+		if bits == 128 && ones < 32 {
+			return Rule{}, fmt.Errorf("网段过宽(IPv6 需 >= /32): %s", raw)
+		}
+		return Rule{Kind: KindCIDR, Net: ipnet, Raw: raw}, nil
+	}
+	if i := strings.IndexByte(s, '/'); i >= 0 {
+		s = s[:i]
+	}
+	if ip := net.ParseIP(strings.TrimSpace(s)); ip != nil {
+		bits := 32
+		if ip.To4() == nil {
+			bits = 128
+		}
+		return Rule{Kind: KindIP, Net: &net.IPNet{IP: ip, Mask: net.CIDRMask(bits, bits)}, Raw: raw}, nil
+	}
+	if host, _, ok := strings.Cut(s, ":"); ok {
+		s = host
+	}
+	d := NormalizeDomain(s)
+	if d == "" || !strings.Contains(d, ".") {
+		return Rule{}, fmt.Errorf("无法识别为根域名/IP/CIDR: %s", raw)
+	}
+	if suf, icann := publicsuffix.PublicSuffix(d); icann && suf == d {
+		return Rule{}, fmt.Errorf("不能用裸 TLD 作为范围: %s", raw)
+	}
+	return Rule{Kind: KindDomain, Domain: d, Raw: raw}, nil
+}
+
+// NormalizeDomain 把任意域名/URL 片段归一化成可注册域名（root domain）。
+// 非法输入返回空串。
+func NormalizeDomain(s string) string {
+	s = strings.TrimSpace(strings.ToLower(s))
+	if s == "" {
+		return ""
+	}
+	if i := strings.Index(s, "://"); i >= 0 {
+		s = s[i+3:]
+	}
+	if i := strings.IndexAny(s, "/?#"); i >= 0 {
+		s = s[:i]
+	}
+	if host, _, ok := strings.Cut(s, ":"); ok {
+		s = host
+	}
+	s = strings.Trim(s, "[]")
+	if s == "" || net.ParseIP(s) != nil {
+		return ""
+	}
+	// 只接受 ICANN 认可的公共后缀。否则 `antifox.git`、`build.out` 这类文件名会被
+	// PSL 的「未知后缀按 eTLD 处理」规则误判成可注册域名。
+	if _, icann := publicsuffix.PublicSuffix(s); !icann {
+		return ""
+	}
+	d, err := publicsuffix.EffectiveTLDPlusOne(s)
+	if err != nil {
+		return ""
+	}
+	return d
+}

@@ -1,13 +1,18 @@
 // Package guard implements the safety boundary layer (docs §11): side-effect
 // gating of destructive/exfil shell commands, an audit log, and Observer/G5
 // failure attribution. Every tool call passes through the PreToolUse hook before
-// executing. (The RoE authorization-scope mechanism was removed; a replacement
-// may be added later.)
+// executing.
+//
+// RoE 授权范围（Rules of Engagement）在本包被重新加回内核：上游把
+// authorization-scope 强制移除后，目标选择完全靠提示词自律，实测会漂移到靶标
+// 之外的资产。这里在**每一次工具调用前**做目标提取与范围判定，命中范围外即拒绝
+// 执行并落审计——判定逻辑在 antifox/scope 包，本包只负责接入与留痕。
 package guard
 
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 	"sync"
@@ -15,6 +20,7 @@ import (
 
 	"antifox/engine/hook"
 	"antifox/intercept"
+	"antifox/scope"
 )
 
 // AuditEntry records one gated tool call.
@@ -26,6 +32,9 @@ type AuditEntry struct {
 	Command string `json:"command,omitempty"`
 }
 
+// ScopeAuditFunc 把一次范围判定写到持久层（可为 nil，表示只记内存审计）。
+type ScopeAuditFunc func(taskID int64, toolName string, targets []string, decision, rule, reason string)
+
 // Guard enforces the side-effect policy via agent-core hooks.
 type Guard struct {
 	mu          sync.Mutex
@@ -33,17 +42,28 @@ type Guard struct {
 	attrib      map[string]int // failure attribution counts (Observer / G5)
 	reg         *hook.Registry
 	interceptor *intercept.Interceptor // optional; nil disables user-configured rules
+
+	taskID  int64
+	scopeFn func() *scope.Checker // nil → 不做范围判定（兼容旧调用方）
+	auditFn ScopeAuditFunc
 }
 
 // New creates a Guard without user-configured intercept rules (used for pentest
 // tasks where the Interceptor is not yet available).
-func New() *Guard { return newGuard(nil) }
+func New() *Guard { return newGuard(nil, 0, nil, nil) }
 
 // NewWithInterceptor creates a Guard with user-configured intercept rules.
-func NewWithInterceptor(ic *intercept.Interceptor) *Guard { return newGuard(ic) }
+func NewWithInterceptor(ic *intercept.Interceptor) *Guard { return newGuard(ic, 0, nil, nil) }
 
-func newGuard(ic *intercept.Interceptor) *Guard {
-	g := &Guard{attrib: map[string]int{}, interceptor: ic}
+// NewScoped creates a Guard that additionally enforces the RoE authorization
+// scope. scopeFn 每次调用都会重新取 Checker，便于任务中途热更新范围；
+// auditFn 为 nil 时只写内存审计。
+func NewScoped(ic *intercept.Interceptor, taskID int64, scopeFn func() *scope.Checker, auditFn ScopeAuditFunc) *Guard {
+	return newGuard(ic, taskID, scopeFn, auditFn)
+}
+
+func newGuard(ic *intercept.Interceptor, taskID int64, scopeFn func() *scope.Checker, auditFn ScopeAuditFunc) *Guard {
+	g := &Guard{attrib: map[string]int{}, interceptor: ic, taskID: taskID, scopeFn: scopeFn, auditFn: auditFn}
 	g.reg = hook.NewRegistry().
 		On(hook.PreToolUse, g.preToolUse).
 		On(hook.PostToolUse, g.postToolUse)
@@ -59,6 +79,12 @@ var (
 )
 
 func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
+	// RoE 授权范围判定排在所有规则之前：先确认「这个目标该不该打」，再谈
+	// 「这一枪安不安全」。顺序反过来会让 agent 在范围外资产上反复试探。
+	if res, ok := g.checkScope(ev); !ok {
+		return res
+	}
+
 	// Gate the shell-command surface: Bash + the interactive-shell tools (shell_open's
 	// command, shell_send's text). Same destructive/exfil rules — an interactive
 	// session must not bypass the safety boundary. Other tools pass through.
@@ -95,6 +121,52 @@ func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 
 	g.record(ev.ToolName, "allow", "", cmd)
 	return g.applyIntercept(ctx, ev)
+}
+
+// checkScope 提取本次工具调用涉及的网络目标并与任务授权范围比对。
+// 返回 (拦截结果, 是否放行)：ok=false 时调用方必须直接返回 res。
+func (g *Guard) checkScope(ev hook.Event) (hook.Result, bool) {
+	if g.scopeFn == nil {
+		return hook.Result{}, true
+	}
+	ck := g.scopeFn()
+	if !ck.Enabled() {
+		return hook.Result{}, true
+	}
+	targets := scope.FromToolInput(ev.ToolName, ev.Input)
+	if len(targets) == 0 {
+		return hook.Result{}, true
+	}
+	names := make([]string, 0, len(targets))
+	for _, t := range targets {
+		names = append(names, t.Kind+":"+t.Value)
+	}
+
+	dec, bad := ck.CheckAll(targets)
+	if dec.Allow {
+		g.auditScope(ev.ToolName, names, "allow", "", "")
+		return hook.Result{}, true
+	}
+
+	msg := fmt.Sprintf(
+		"目标 %s 不在本次任务的授权范围内。已阻止本次执行。\n"+
+			"要求：\n"+
+			"1) 立即停止对该目标的一切动作，回到任务声明的靶标与已授权资产继续推进；\n"+
+			"2) 不要通过更换 IP、子域、同主体站点等方式绕过此限制；\n"+
+			"3) 若该资产与靶标确属同一单位（或评分规则允许的下属单位），调用 add_company_scope "+
+			"提交范围扩展申请，写清 ICP 备案/单位确认等归属依据，人工批准后自动生效。\n"+
+			"注意：在该范围内取得的战果不计分，且可能触发违规减分。",
+		bad.Value)
+	g.auditScope(ev.ToolName, names, "deny", bad.Kind+":"+bad.Value, dec.Reason)
+	g.record(ev.ToolName, "block", msg, "")
+	return hook.Result{Decision: "block", Message: msg}, false
+}
+
+func (g *Guard) auditScope(toolName string, targets []string, decision, rule, reason string) {
+	if g.auditFn == nil {
+		return
+	}
+	g.auditFn(g.taskID, toolName, targets, decision, rule, reason)
 }
 
 // applyIntercept evaluates user-configured intercept rules against the tool call.
