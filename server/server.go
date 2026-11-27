@@ -1441,7 +1441,7 @@ func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
 
 
 func (s *Server) frontier(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.m.ResolveTask(taskRef(r))
 	if t == nil {
 		writeJSON(w, 200, []any{})
 		return
@@ -1502,7 +1502,7 @@ func (s *Server) mergeEnrichmentSummary(dtos []FindingDTO) []FindingDTO {
 }
 
 func (s *Server) intents(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.m.ResolveTask(taskRef(r))
 	if t == nil {
 		writeJSON(w, 200, []any{})
 		return
@@ -1513,7 +1513,7 @@ func (s *Server) intents(w http.ResponseWriter, r *http.Request) {
 
 // explorationGraph returns the whole exploration chain (task graph) as nodes+edges.
 func (s *Server) explorationGraph(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.m.ResolveTask(taskRef(r))
 	if t == nil {
 		writeJSON(w, 200, map[string]any{"nodes": []any{}, "edges": []any{}})
 		return
@@ -1525,7 +1525,7 @@ func (s *Server) explorationGraph(w http.ResponseWriter, r *http.Request) {
 
 // activity returns the worker execution step log (incremental via ?since=seq).
 func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.m.ResolveTask(taskRef(r))
 	if t == nil {
 		writeJSON(w, 200, map[string]any{"items": []any{}, "cursor": 0})
 		return
@@ -1549,7 +1549,7 @@ func (s *Server) activity(w http.ResponseWriter, r *http.Request) {
 // tokenStats returns per-worker token usage (input/output/cache read/write) for a
 // task — main agent, planner, and each work#N.
 func (s *Server) tokenStats(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.m.ResolveTask(taskRef(r))
 	if t == nil {
 		writeJSON(w, 200, map[string]any{"workers": []any{}})
 		return
@@ -1704,7 +1704,7 @@ func (s *Server) streamLogs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.m.ResolveTask(taskRef(r))
 	if t == nil {
 		writeErr(w, 404, "task not found")
 		return
@@ -1785,7 +1785,7 @@ func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
 
 // activityDetail lazily returns the full detail blob for one step.
 func (s *Server) activityDetail(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.m.ResolveTask(taskRef(r))
 	if t == nil {
 		writeErr(w, 404, "no task")
 		return
@@ -2190,7 +2190,7 @@ func (s *Server) chatLockFor(id string) *sync.Mutex {
 }
 
 func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.m.ResolveTask(taskRef(r))
 	if t == nil {
 		writeErr(w, 404, "no active task")
 		return
@@ -2297,7 +2297,7 @@ func (s *Server) fallbackChat(t *Task, msg string) string {
 }
 
 func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.m.ResolveTask(taskRef(r))
 	if t == nil {
 		writeErr(w, 404, "no active task")
 		return
@@ -2321,7 +2321,7 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getAudit(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.m.ResolveTask(taskRef(r))
 	if t == nil {
 		writeJSON(w, 200, []any{})
 		return

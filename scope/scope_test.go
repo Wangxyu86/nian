@@ -194,6 +194,32 @@ func TestTargetsSkipsFileLikeNames(t *testing.T) {
 	}
 }
 
+// 代码里的属性访问/方法调用不能被当成域名。实测触发场景：agent 写 JWT 伪造脚本时
+// 用 `hmac.new(...)`，被判定为「访问 .new 后缀的域名」→ 整条 Bash 被拦。
+func TestTargetsSkipsAttributeAccess(t *testing.T) {
+	cases := []string{
+		`python3 -c "import hmac; hmac.new(b'k', b'm', 'sha256')"`,
+		`node -e "app.run()"`,
+		`python3 jwtgen.py && cat jwtgen.py | head -1`,
+	}
+	for _, c := range cases {
+		for _, x := range Targets(c) {
+			t.Fatalf("代码片段 %q 里提取出伪目标: %+v", c, x)
+		}
+	}
+	// 真目标仍要能提取（含端口、路径、引号包裹）
+	ts := Targets(`curl -s "http://127.0.0.1:8200/api/user/1" | head -1`)
+	found := false
+	for _, x := range ts {
+		if x.Value == "127.0.0.1" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("真目标被漏掉: %+v", ts)
+	}
+}
+
 func TestCheckAllReturnsFirstDenial(t *testing.T) {
 	c := New([]Rule{mustRule(t, "119.148.160.199")})
 	ts := []Target{

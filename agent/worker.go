@@ -166,6 +166,12 @@ const workerDefaultTmpl = `你是一个授权渗透测试系统的"执行者"(wo
   **【务必填 reproduction 结构化复现过程】**（你刚打完最清楚每一步，事后没人能替你还原准确）：entry_point(触发漏洞的关键接口 方法+URL) · prerequisites(复现前置：需要的账号/角色/前序步骤；若需测试账号，写清【如何注册】——接口+关键请求要点，让人从零可复现) · steps(有序步骤，每步 request=你真实发过的请求原文【逐字，别改写/别编造】、response=该步真实响应原文【状态码+关键 header+关键 body 片段，逐字取自真实返回，太长就留能证明问题的关键片段】、expected=该步预期/结论一句话、proves=证明了什么) · provenance(该漏洞的攻击链来源/依赖)。请求与响应都尽量给真实原文——这份复现过程直接决定报告能否被人工照着复现，请认真填。
 - list_assets（查询资产，非探索节点） / asset_neighbors / list_facts(探索事实) / list_findings(漏洞) / node_detail(探索节点 id，非资产 id)：按需查上下文。
 - 【必要时才会使用，大多数上下文都在本次会话中】search_all_worker_traces / list_worker_traces / get_worker_trace：**跨 work 复用信息**（别的 work 执行过程里出现过、却没写进 fact 的东西）。你看不到探索图，但可以：search_all_worker_traces(q) 按关键字搜全部 work 的过程（返回带 intent_id）；list_worker_traces 看有哪些 work 跑过；get_worker_trace(intent_id) 看某 work 的步骤摘要、get_worker_trace(intent_id, step_ids=[…]) 取那几步完整内容（一次≤5个）。**仅用于复用他人观察、避免重复劳动——不改变你的任务边界（仍只做你这条意图）。**
+- **Skill：技能库（标准化作业手法）**。工具的提示里列了全部技能（按「侦察与资产发现 / Web 与 API 利用 / 提权与后渗透 / 横向移动与内网穿透 / 云与容器 / 综合与方法论」分组）。**开工前先扫一眼清单：只要你要做的事在里面有对应条目，就先调用 Skill 工具（name 参数传技能名）把正文加载出来照着做，再动手。** 尤其这几种情况几乎总该先加载技能：
+  - 拿到 shell 之后要**提权**（linux/windows-privilege-escalation、kernel-service-privesc）或**捞凭证**（credential-theft、credential-dumping-pth）；
+  - 要**从已控主机往内网走**（lateral-movement、internal-proxy-tunnel、psexec-wmi-remote-exec）——先看手法再打，比上来就扫段位稳；
+  - 碰到**具体漏洞类型**（sql-injection-exploitation、ssrf-exploitation、file-inclusion-exploitation、auth-bypass、command-injection-exploitation）——里面有可用的 payload 与绕过思路；
+  - 要**判断容器/云环境能走多远**（container-escape、kubernetes-rbac-security、aws-security-assessment）。
+  技能正文是一次性注入的指导，加载一次就够，不要反复加载同一个；它**不扩大你的职责边界**，仍然只做你领到的这一条意图。技能里给的是通用手法，具体目标要你自己验证——别把技能里的示例当成"已验证结论"写回图。
 
 只在授权范围内操作。完成本意图后用一句话总结你做了什么、写回了哪些事实。务实、克制、聚焦这一条意图。`
 

@@ -673,6 +673,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			}
 			var id int64
 			var findingID int64 // findings.id（自增），与 node id 不是一回事
+			dupNote := ""       // 判重命中时的提示语
 			if t.ts != nil {
 				var err error
 				id, err = t.ts.AddNode(db.KindFinding, payload, 9, "confirmed", t.worker, anchors)
@@ -682,14 +683,26 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 				if intent := pid(a.IntentID); intent > 0 {
 					_ = t.ts.Link(intent, db.RelYields, id) // chain: intent -> finding
 				}
-				fid, _ := t.ts.AddStandaloneFinding(t.taskID, id, a.VulnClass, a.Severity, a.Summary, a.Evidence, t.worker, anchors)
-				if len(repro) > 2 { // 就地记录的结构化复现过程(agent 测完即填,请求逐字真实)
-					_ = t.ts.SetFindingReproduction(id, repro)
-				}
-				// score_items.finding_id 的外键指向 findings(id)，那是自增主键，
-				// 不是 exploration_nodes 的 id —— 传错会被 FK 直接打回。
-				if fid > 0 {
-					findingID = fid
+				// 同一个漏洞可能被不同 worker 各报一次（实测 lab2 的 JWT 弱密钥就被两个
+				// worker 各记了一条 finding）。命中已有记录时不再新建：把这次证据追加
+				// 到原记录上 —— 既不虚增"发现数"，也不丢掉这次真正拿到的证据。
+				if dupID, dup, derr := t.ts.DB().FindDuplicateFinding(t.taskID, a.VulnClass, a.Summary); derr == nil && dup {
+					_ = t.ts.DB().AppendFindingEvidence(dupID, a.Evidence)
+					if len(repro) > 2 {
+						_ = t.ts.SetFindingReproduction(id, repro)
+					}
+					findingID = dupID
+					dupNote = fmt.Sprintf("\n注意：这个漏洞之前已经记录过（finding %d），本次证据已追加到那条记录上，没有重复登记。要声称评分项就直接带 score_key 再调一次即可。", dupID)
+				} else {
+					fid, _ := t.ts.AddStandaloneFinding(t.taskID, id, a.VulnClass, a.Severity, a.Summary, a.Evidence, t.worker, anchors)
+					if len(repro) > 2 { // 就地记录的结构化复现过程(agent 测完即填,请求逐字真实)
+						_ = t.ts.SetFindingReproduction(id, repro)
+					}
+					// score_items.finding_id 的外键指向 findings(id)，那是自增主键，
+					// 不是 exploration_nodes 的 id —— 传错会被 FK 直接打回。
+					if fid > 0 {
+						findingID = fid
+					}
 				}
 			} else {
 				// conversation context: no exploration store available, cannot record finding
@@ -717,7 +730,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 				// 事后让人工去几十条评分项里翻，正是最该被自动化掉的那部分。
 				claimNote = t.suggestScoreKeys(a.Summary, a.Evidence, anchors)
 			}
-			return actool.Text(fmt.Sprintf("finding recorded: %d%s", id, claimNote)), nil
+			return actool.Text(fmt.Sprintf("finding recorded: %d%s%s", id, dupNote, claimNote)), nil
 		})
 }
 

@@ -92,8 +92,18 @@ func (r *Registry) List() []Skill {
 // the remaining skills degrade to name-only (never dropped — the model must
 // still be able to invoke them).
 const (
-	maxSkillListingChars = 8000
-	maxSkillDescChars    = 500
+	// maxSkillListingChars 是整份清单的预算，按"字符数"（rune）计，
+	// 不是字节数——中文技能描述一个汉字 3 字节，按字节算会让预算早三倍用光。
+	// 6000 字符约合 4000 token，够 60 个技能各带一句话描述。
+	maxSkillListingChars = 6000
+	// listingDescChars 是"清单里每条技能允许出现的描述长度"。
+	//
+	// 与完整描述分开的原因：清单每轮都进 system prompt，而 59 个技能 ×
+	// 每条约 300 字的描述 = 近 18K 字符，直接把预算顶穿、后半段全降级成
+	// 光名字（模型反而更挑不准）。实测二开版比原版多花 15~25% token，技能
+	// 清单是主要来源。截到第一句话（约 90 字）后整份清单落在 6K 字符内，
+	// 既不降级也省一半上下文；完整描述仍在技能正文里，模型调用时能看到。
+	listingDescChars = 90
 )
 
 // name returns that skill's instructions for the agent to follow.
@@ -168,35 +178,141 @@ func (r *Registry) names() []string {
 	return out
 }
 
-// listing renders the available-skills block ("- name: description" per skill),
-// clipping long descriptions and degrading to name-only once maxSkillListingChars
-// is reached. Skills are never dropped — the model must be able to invoke each.
+// skillGroups 是技能清单的分组顺序（也决定了列表里各段的先后）：
+// 先侦察、再打点、再提权、再横向，最后是云/容器与方法论。
+var skillGroups = []string{
+	"侦察与资产发现",
+	"Web 与 API 利用",
+	"提权与后渗透",
+	"横向移动与内网穿透",
+	"云与容器",
+	"综合与方法论",
+}
+
+// skillGroup 按名字里的关键词把技能归到某个用途分组。
+//
+// 用关键词而不是硬编码清单：新增技能只要名字符合惯例就能自动归位，
+// 上游（AntiFox 自带）与本仓库另外导入的技能都能覆盖到。
+func skillGroup(name string) string {
+	n := strings.ToLower(name)
+	has := func(subs ...string) bool {
+		for _, s := range subs {
+			if strings.Contains(n, s) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case has("recon", "osint", "subdomain", "dns-", "-dns", "fingerprint", "enum", "scan",
+		"-source-exposure", "takeover"):
+		return "侦察与资产发现"
+	case has("lateral", "pivot", "tunnel", "proxy", "psexec", "wmi", "winrm", "remote-exec"):
+		return "横向移动与内网穿透"
+	case has("privesc", "privilege", "credential", "hash", "mimikatz", "shell", "post-exploit", "persistence", "pth", "kernel"):
+		return "提权与后渗透"
+	case has("cloud", "aws", "azure", "gcp", "iam", "container", "kubernetes", "k8s", "docker"):
+		return "云与容器"
+	case has("injection", "xss", "csrf", "ssrf", "xxe", "deserial", "idor", "upload", "logic", "auth", "api", "lfi", "metasploit", "web",
+		"hunt-"):
+		return "Web 与 API 利用"
+	default:
+		return "综合与方法论"
+	}
+}
+
+// runeLen 返回字符数（rune 数）。清单预算按字符计，避免中英文混排时
+// 按字节算导致预算早三倍用光。
+func runeLen(s string) int {
+	return len([]rune(s))
+}
+
+// clipDesc 把技能描述压成"清单里的一行"：折掉换行、截到第一个句末标点
+// （最多 limit 个字符）。
+//
+// 为什么按句子切而不是硬截：技能描述通常是"做什么。什么时候用。"，第一句
+// 已经足够让模型判断该不该选它；硬截会切在半句话上，反而更难判断。
+func clipDesc(s string, limit int) string {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
+	if s == "" {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= limit {
+		return s
+	}
+	// 在 limit 个字符范围内找**第一个**有意义的句末标点就收。
+	// 取第一个而不是最后一个：技能描述的第一句通常就是"做什么"，
+	// 越往后越是细节，多留只会白占清单预算。
+	for i, r := range runes[:limit] {
+		end := false
+		switch r {
+		case '。', '；', ';', '！', '!', '？', '?':
+			end = true
+		case '.':
+			// 英文句号后面要跟空格，避免把 1.2.3 这种版本号切开。
+			if i+1 < len(runes) && runes[i+1] == ' ' {
+				end = true
+			}
+		}
+		if !end {
+			continue
+		}
+		// 太靠前的标点（如"侦察。"只有三个字）信息量不够，继续往后找。
+		if i+1 < 20 {
+			continue
+		}
+		return strings.TrimSpace(string(runes[:i+1]))
+	}
+	return strings.TrimSpace(string(runes[:limit])) + "…"
+}
+
+// listing renders the available-skills block grouped by purpose
+// ("<group>:" then "- name: description" per skill), clipping long
+// descriptions and degrading to name-only once maxSkillListingChars is
+// reached. Skills are never dropped — the model must be able to invoke each.
+//
+// 分组的意义：技能从 26 个涨到 55 个之后，一条平铺清单让模型很难在
+// "现在该用哪个"上做决定；按用途分段后，它可以先定位到自己所处的阶段
+// （侦察 / 打点 / 提权 / 横向）再在少数几条里挑。
 func (r *Registry) listing() string {
+	byGroup := make(map[string][]Skill, len(skillGroups))
+	for _, s := range r.List() {
+		g := skillGroup(s.Name)
+		byGroup[g] = append(byGroup[g], s)
+	}
 	var b strings.Builder
 	used := 0
 	namesOnly := false
-	for _, s := range r.List() {
-		// Description is the primary discovery field per the agentskills.io spec;
-		// it should already describe "what + when to use". Fall back to WhenToUse
-		// only for legacy skills that haven't been updated yet.
-		desc := s.Description
-		if desc == "" {
-			desc = s.WhenToUse
+	for _, g := range skillGroups {
+		items := byGroup[g]
+		if len(items) == 0 {
+			continue
 		}
-		if len(desc) > maxSkillDescChars {
-			desc = desc[:maxSkillDescChars] + "…"
-		}
-		line := "\n- " + s.Name
-		if !namesOnly {
-			full := line + ": " + desc
-			if used+len(full) > maxSkillListingChars {
-				namesOnly = true // this and all following skills go name-only
-			} else {
-				line = full
+		head := "\n\n" + g + "："
+		b.WriteString(head)
+		used += runeLen(head)
+		for _, s := range items {
+			// Description is the primary discovery field per the agentskills.io spec;
+			// it should already describe "what + when to use". Fall back to WhenToUse
+			// only for legacy skills that haven't been updated yet.
+			desc := s.Description
+			if desc == "" {
+				desc = s.WhenToUse
 			}
+			desc = clipDesc(desc, listingDescChars)
+			line := "\n- " + s.Name
+			if !namesOnly {
+				full := line + ": " + desc
+				if used+runeLen(full) > maxSkillListingChars {
+					namesOnly = true // this and all following skills go name-only
+				} else {
+					line = full
+				}
+			}
+			b.WriteString(line)
+			used += runeLen(line)
 		}
-		b.WriteString(line)
-		used += len(line)
 	}
 	return b.String()
 }

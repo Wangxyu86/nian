@@ -28,7 +28,7 @@ type reportJob struct {
 
 // POST /api/report/generate?task=&company=&client=&title= — start async docx build.
 func (s *Server) generateReport(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.m.ResolveTask(taskRef(r))
 	if t == nil {
 		writeErr(w, 404, "no active task")
 		return
@@ -90,7 +90,7 @@ func (s *Server) generateReport(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/report/status?task= — poll async generation state.
 func (s *Server) reportStatus(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.m.ResolveTask(taskRef(r))
 	if t == nil {
 		writeErr(w, 404, "no active task")
 		return
@@ -109,7 +109,7 @@ func (s *Server) reportStatus(w http.ResponseWriter, r *http.Request) {
 
 // GET /api/report/download?task= — stream the finished .docx.
 func (s *Server) downloadReport(w http.ResponseWriter, r *http.Request) {
-	t := s.m.ResolveTask(r.URL.Query().Get("task"))
+	t := s.m.ResolveTask(taskRef(r))
 	if t == nil {
 		writeErr(w, 404, "no active task")
 		return

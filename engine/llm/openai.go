@@ -3,12 +3,29 @@ package llm
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"iter"
 	"net/http"
 	"strings"
+	"sync/atomic"
+	"time"
 )
+
+// streamIdleLimit 是流式响应的空闲上限：超过这么久一个字节都没读到，就认为这条
+// 连接已经废了（网关半开、中转挂起、请求被中间层吞掉）。不设这个上限时，
+// scan.next() 会永久阻塞在 Read 上 —— 实测表现为 worker「领取意图后什么都不做」，
+// 进程 CPU 0%、没有任何 activity、连到 LLM 的 TCP 连接也已经消失。
+const streamIdleLimit = 4 * time.Minute
+
+// errStreamIdle 是空闲超时的错误，单列出来是为了让上层能区分「模型慢」与
+// 「连接已经死了」，前者该等、后者该重放请求。
+var errStreamIdle = errors.New("模型流式响应长时间无数据（连接可能已被网关挂断），已主动放弃本次请求")
+
+// completeLimit 是非流式请求的整体上限。Complete 用 io.ReadAll 读整段响应，
+// 它不感知 ctx —— 对端不结束响应就会永久阻塞，所以这里用 WithTimeout 兜住。
+const completeLimit = 10 * time.Minute
 
 type openaiProvider struct{ cfg Config }
 
@@ -199,7 +216,15 @@ func (p *openaiProvider) Stream(ctx context.Context, req CompletionRequest) iter
 			return
 		}
 		for attempt := 0; ; attempt++ {
-			resp, err := doStream(ctx, p.cfg, p.cfg.BaseURL+"/chat/completions", body, func(r *http.Request) {
+			// 每次尝试单独一个可取消的 ctx + 空闲看门狗：读到任何数据就重置计时器，
+			// 超过 streamIdleLimit 没有任何数据则取消，让读循环立刻退出。
+			sctx, cancel := context.WithCancel(ctx)
+			var idleTimedOut atomic.Bool
+			wd := time.AfterFunc(streamIdleLimit, func() {
+				idleTimedOut.Store(true)
+				cancel()
+			})
+			resp, err := doStream(sctx, p.cfg, p.cfg.BaseURL+"/chat/completions", body, func(r *http.Request) {
 				r.Header.Set("content-type", "application/json")
 				r.Header.Set("authorization", "Bearer "+p.cfg.APIKey)
 				// Some OpenAI-compatible gateways (vLLM-based ones included) reject a
@@ -209,6 +234,8 @@ func (p *openaiProvider) Stream(ctx context.Context, req CompletionRequest) iter
 				r.Header.Set("accept", "text/event-stream, application/json")
 			}, "openai")
 			if err != nil {
+				wd.Stop()
+				cancel()
 				yield(StreamEvent{}, err)
 				return
 			}
@@ -226,6 +253,7 @@ func (p *openaiProvider) Stream(ctx context.Context, req CompletionRequest) iter
 			var streamErr error
 			for {
 				_, data, serr := scan.next()
+				wd.Reset(streamIdleLimit) // 读到任何数据（含注释行）就重置空闲计时
 				if serr == io.EOF {
 					break
 				}
@@ -258,9 +286,20 @@ func (p *openaiProvider) Stream(ctx context.Context, req CompletionRequest) iter
 					break
 				}
 			}
+			wd.Stop()
+			cancel()
 			resp.Body.Close()
 
 			if consumerStopped {
+				return
+			}
+			if idleTimedOut.Load() {
+				// 空闲超时：一个字节都没读到就当这次尝试作废，重试一次再放弃
+				// （重试是安全的 —— 什么都没 yield 出去）。
+				if !emitted && attempt < 1 {
+					continue
+				}
+				yield(StreamEvent{}, errStreamIdle)
 				return
 			}
 			if streamErr != nil {
@@ -295,8 +334,12 @@ func (p *openaiProvider) Complete(ctx context.Context, req CompletionRequest) (M
 	if err != nil {
 		return Message{}, "", Usage{}, err
 	}
+	// 非流式请求是一问一答，必须整体有上限：`io.ReadAll(resp.Body)` 不感知
+	// ctx，只要对端不结束响应就会永久阻塞，worker 会静默卡死（实测过）。
+	cctx, cancel := context.WithTimeout(ctx, completeLimit)
+	defer cancel()
 	for attempt := 0; ; attempt++ {
-		resp, err := doStream(ctx, p.cfg, p.cfg.BaseURL+"/chat/completions", body, func(r *http.Request) {
+		resp, err := doStream(cctx, p.cfg, p.cfg.BaseURL+"/chat/completions", body, func(r *http.Request) {
 			r.Header.Set("content-type", "application/json")
 			r.Header.Set("authorization", "Bearer "+p.cfg.APIKey)
 			r.Header.Set("accept", "application/json")

@@ -392,6 +392,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.refreshReportFindingSchema() // 新增 reproduction 结构化复现过程参数 → 推到旧库,否则 agent 看不到
 	s.seedAutoDefaultBindings()
 	s.seedPlannerDefaultBindings()
+	s.seedPlannerListAssetsBinding()
 	s.seedAutoReportFindingBinding()
 	s.seedMainagentReportFindingBinding()
 	s.reseedAgentPrompt("mainagent", "prompt_exposure_findings_mainagent_v1", "记录暴露/信息泄露类发现 + 梳理时把已证实暴露落库")
@@ -474,6 +475,27 @@ func (s *Server) seedPlannerDefaultBindings() {
 		return
 	}
 	_ = s.m.pg.SetSetting(flag, "true")
+}
+
+// seedPlannerListAssetsBinding gives the planner the list_assets tool ONCE.
+// Root cause: the planner's prompt tells it "需要某一片的细节时才按需调 list_assets",
+// but the tools row was seeded as ["mainagent","worker","auto","pentest"] — planner
+// missing. Code-side PlannerTools() now includes it, yet SeedTool is
+// first-insert-only (ON CONFLICT DO NOTHING), so an already-seeded DB keeps the old
+// binding and the model's call returns `unknown tool "list_assets"`, burning a whole
+// turn and leaving intents without asset_ids. Guarded by a settings flag so a
+// deliberate user unbind is not re-added.
+func (s *Server) seedPlannerListAssetsBinding() {
+	const flag = "planner_list_assets_v1"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	if err := s.m.pg.AddAgentToToolBinding("planner", []string{"list_assets"}); err != nil {
+		log.Printf("[planner] list_assets 默认绑定失败: %v", err)
+		return
+	}
+	_ = s.m.pg.SetSetting(flag, "true")
+	log.Printf("[planner] 已补绑 list_assets 工具")
 }
 
 // seedMainagentReportFindingBinding binds report_finding to the 主 Agent

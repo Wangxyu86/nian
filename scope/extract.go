@@ -182,7 +182,8 @@ func Targets(text string) []Target {
 	if !hasNetVerb(text) {
 		return out
 	}
-	for _, m := range reDomain.FindAllString(text, -1) {
+	for _, loc := range reDomain.FindAllStringIndex(text, -1) {
+		m := text[loc[0]:loc[1]]
 		// NormalizeDomain 走 PSL：非 ICANN 后缀（file.tar.gz、v1.2.3）会返回空串。
 		d := NormalizeDomain(m)
 		if d == "" {
@@ -195,10 +196,40 @@ func Targets(text string) []Target {
 		if looksLikeFileName(m) {
 			continue
 		}
+		// URL 路径里的片段也像域名：`/admin.do` 的 .do 是多米尼加 TLD、
+		// `/backup.zip` 的 .zip 是真实 gTLD，PSL 都会放行。实测：agent 探测
+		// `/admin.do` 时被判成「访问范围外主机 admin.do」，整轮 Bash 被拦。
+		// 判据：紧跟前导 `/` 的片段属于路径，不是主机名。
+		if loc[0] > 0 && text[loc[0]-1] == '/' {
+			continue
+		}
+		// 代码里的属性访问/方法调用也会被当成域名，因为 .new / .app / .dev 这些
+		// 本身就是合法 gTLD。实测：agent 写的 JWT 伪造脚本里 `hmac.new(...)` 被
+		// 判成「访问 .new 后缀的域名」，整条 Bash 调用被拦，模型只好改写成
+		// hmac.HMAC 绕过去——白烧一轮 token。
+		// 判据：紧跟在标识符后面（左边是 . / _ / 字母数字）→ 属性访问；
+		//       右边紧跟 ( 或 [ → 函数调用/下标。真实目标两侧通常是分隔符。
+		if loc[0] > 0 {
+			prev := text[loc[0]-1]
+			if prev == '.' || prev == '_' || isIdentByte(prev) {
+				continue
+			}
+		}
+		if loc[1] < len(text) {
+			next := text[loc[1]]
+			if next == '(' || next == '[' {
+				continue
+			}
+		}
 		add(Target{Kind: KindDomain, Value: d, Raw: m})
 	}
 
 	return out
+}
+
+// isIdentByte 判断字节是否可能出现在标识符里（字母、数字）。
+func isIdentByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
 }
 
 func urlHost(u string) string {
