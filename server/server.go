@@ -1274,6 +1274,10 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 				if err := s.m.pg.SetTaskCompany(tid, cid); err != nil {
 					log.Printf("[task] 绑定测试范围失败: %v", err)
 				}
+				// 任务级范围原文：TaskScope 优先认它，避免这个任务继承同公司的历史范围。
+				if err := s.m.pg.SetTaskScopeText(tid, scopeText); err != nil {
+					log.Printf("[task] 记录任务级范围失败: %v", err)
+				}
 				log.Printf("[task] 测试范围落库: 新增 %d 条（单位 %s）", added, name)
 			}
 		}

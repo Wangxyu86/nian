@@ -5,6 +5,8 @@ import (
 	"net"
 	"regexp"
 	"strings"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 // 从工具调用中提取网络目标所用的正则。刻意保持保守：宁可漏检（交给人工审批
@@ -144,6 +146,14 @@ func Targets(text string) []Target {
 		}
 		if d := NormalizeDomain(host); d != "" {
 			add(Target{Kind: KindDomain, Value: d, Raw: host})
+		} else if h := NormalizeHost(host); h != "" && !strings.Contains(h, ".") && !ignoredHost(h) {
+			// 单标签主机名（lab-oa、redis、mysql…）：NormalizeDomain 因为不是可注册域名
+			// 返回空串，于是整条目标被丢弃、不参与范围判定。实战里这类名字恰恰是横向
+			// 目标——同一个 172.18.0.2，写成 IP 会被拦、写成 lab-oa 就绕过了。
+			// 裸 TLD（php、zip、do…）不算主机名，否则 /admin.do 这类路径会被误判。
+			if suf, icann := publicsuffix.PublicSuffix(h); !icann || suf != h {
+				add(Target{Kind: KindDomain, Value: h, Raw: host})
+			}
 		}
 	}
 

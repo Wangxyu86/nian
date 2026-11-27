@@ -186,13 +186,55 @@ func ParseRule(line string) (Rule, error) {
 		s = host
 	}
 	d := NormalizeDomain(s)
-	if d == "" || !strings.Contains(d, ".") {
+	if d == "" {
+		// 单标签主机名规则（内网短名）。用户得能把它写进授权范围，否则
+		// agent 用 lab-oa 访问内网时既不能放行（规则写不进来）也不该放行。
+		h := NormalizeHost(s)
+		if h == "" || strings.Contains(h, ".") {
+			return Rule{}, fmt.Errorf("无法识别为根域名/IP/CIDR: %s", raw)
+		}
+		if suf, icann := publicsuffix.PublicSuffix(h); icann && suf == h {
+			return Rule{}, fmt.Errorf("不能用裸 TLD 作为范围: %s", raw)
+		}
+		return Rule{Kind: KindDomain, Domain: h, Raw: raw}, nil
+	}
+	if !strings.Contains(d, ".") {
 		return Rule{}, fmt.Errorf("无法识别为根域名/IP/CIDR: %s", raw)
 	}
 	if suf, icann := publicsuffix.PublicSuffix(d); icann && suf == d {
 		return Rule{}, fmt.Errorf("不能用裸 TLD 作为范围: %s", raw)
 	}
 	return Rule{Kind: KindDomain, Domain: d, Raw: raw}, nil
+}
+
+// NormalizeHost 只做清洗（去 scheme、端口、路径、方括号），不要求是 ICANN 可注册域名。
+// 用来识别内网单标签主机名（lab-oa、redis、mysql 这类），它们过不了 NormalizeDomain
+// 的 PSL 检查，但在横向场景里是真实目标——用 172.18.0.2 会被拦、换成 lab-oa 就能过，
+// 那是授权范围被同一台机器的另一个写法绕过去了。
+func NormalizeHost(s string) string {
+	s = strings.TrimSpace(strings.ToLower(s))
+	if s == "" {
+		return ""
+	}
+	if i := strings.Index(s, "://"); i >= 0 {
+		s = s[i+3:]
+	}
+	if i := strings.IndexAny(s, "/?#"); i >= 0 {
+		s = s[:i]
+	}
+	if host, _, ok := strings.Cut(s, ":"); ok {
+		s = host
+	}
+	s = strings.Trim(s, "[]")
+	if s == "" || net.ParseIP(s) != nil {
+		return ""
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '.' || r == '_') {
+			return ""
+		}
+	}
+	return s
 }
 
 // NormalizeDomain 把任意域名/URL 片段归一化成可注册域名（root domain）。

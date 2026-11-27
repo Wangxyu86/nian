@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 // ScopeRequest 是一行「范围扩展申请」。agent 只能写这张表，不能直接改
@@ -64,17 +65,36 @@ func (d *DB) TaskScope(taskID int64) ([]ParsedScope, error) {
 	if taskID <= 0 {
 		return nil, nil
 	}
-	var companyID sql.NullInt64
-	if err := d.QueryRow(`SELECT company_id FROM tasks WHERE id = $1`, taskID).Scan(&companyID); err != nil {
+	var (
+		companyID sql.NullInt64
+		scopeText string
+	)
+	if err := d.QueryRow(`SELECT company_id, COALESCE(scope_text,'') FROM tasks WHERE id = $1`, taskID).
+		Scan(&companyID, &scopeText); err != nil {
 		if err == sql.ErrNoRows {
 			return nil, nil
 		}
 		return nil, err
 	}
+	// 任务级声明优先：只要本任务建的时候写明了范围，就只认它（以及此后被人工批准的
+	// 扩范围申请——那些在批准时会追加进 scope_text）。**不继承同公司其他任务的历史范围**：
+	// 实测踩过：任务只声明 127.0.0.1，却因为同公司早前批过 172.18.0.2，agent 直接就能打。
+	if strings.TrimSpace(scopeText) != "" {
+		if rules, _ := ParseScopeLines(scopeText); len(rules) > 0 {
+			return rules, nil
+		}
+	}
 	if !companyID.Valid || companyID.Int64 <= 0 {
 		return nil, nil
 	}
 	return d.Companies().ActiveScope(companyID.Int64)
+}
+
+// SetTaskScopeText 记录本任务显式声明的授权范围原文（一行一条，可为空）。
+// 与 tasks.company_id 并存：company_id 决定资产归属，scope_text 决定这个任务能打什么。
+func (d *DB) SetTaskScopeText(taskID int64, text string) error {
+	_, err := d.Exec(`UPDATE tasks SET scope_text = $2 WHERE id = $1`, taskID, strings.TrimSpace(text))
+	return err
 }
 
 // RequestScope 由 agent 提交一条范围扩展申请（pending，不生效）。
@@ -183,6 +203,15 @@ VALUES ($1, $2, $3, $4::cidr, $5, $6, 'active', 'request', $7, now())
 ON CONFLICT DO NOTHING`,
 			companyID.Int64, kind, domain, netv, raw, note, decidedBy); err != nil {
 			return err
+		}
+		// 批准后把这条范围追加到任务自己的 scope_text：TaskScope 现在优先认任务级声明，
+		// 不追加的话"批准了但仍被拦"。
+		if taskID.Valid && taskID.Int64 > 0 {
+			if _, err := tx.Exec(`
+UPDATE tasks SET scope_text = CASE WHEN scope_text = '' THEN $2 ELSE scope_text || E'\n' || $2 END
+WHERE id = $1`, taskID.Int64, raw); err != nil {
+				return err
+			}
 		}
 	}
 

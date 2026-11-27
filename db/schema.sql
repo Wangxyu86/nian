@@ -294,6 +294,11 @@ ALTER TABLE tasks ADD CONSTRAINT tasks_status_check
     CHECK (status IN ('created','running','paused','done','failed','timeout','blocked'));
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS status_note TEXT NOT NULL DEFAULT '';
 
+-- 本任务显式声明的授权范围原文（一行一条）。为空时回落到公司级历史范围。
+-- 存在这一列是因为实测发现问题：只按 company_id 取范围，会让新任务继承同公司历史上
+-- 批过的全部目标——用户建任务时只声明了一个 IP，agent 却能拿它去打别的历史目标。
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS scope_text TEXT NOT NULL DEFAULT '';
+
 CREATE INDEX IF NOT EXISTS idx_tasks_alive  ON tasks(created_at DESC) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)          WHERE deleted_at IS NULL;
 DROP TRIGGER IF EXISTS trg_tasks_upd ON tasks;

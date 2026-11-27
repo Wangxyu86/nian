@@ -231,3 +231,48 @@ func TestCheckAllReturnsFirstDenial(t *testing.T) {
 		t.Fatalf("应命中 8.8.8.8 的拒绝，实际 %+v / %+v", d, hit)
 	}
 }
+
+// 内网单标签主机名必须参与范围判定：同一个 172.18.0.2，写成 IP 会被拦，
+// 写成 lab-oa 以前被 NormalizeDomain 丢掉、直接绕过。
+func TestTargetsKeepsSingleLabelHost(t *testing.T) {
+	ts := Targets(`curl -s http://lab-oa:8091/login?u=x`)
+	found := false
+	for _, x := range ts {
+		if x.Kind == KindDomain && x.Value == "lab-oa" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("应当提取单标签主机名 lab-oa，实际 %+v", ts)
+	}
+	// 裸 TLD(do/php/zip) 不算主机名，否则 /admin.do 会被误判成主机。
+	for _, bad := range []string{`curl http://a.test/admin.do`, `curl http://a.test/x.php`} {
+		for _, x := range Targets(bad) {
+			if x.Kind == KindDomain && (x.Value == "do" || x.Value == "php") {
+				t.Fatalf("%q 里不应把路径后缀当主机: %+v", bad, x)
+			}
+		}
+	}
+}
+
+// 单标签规则能被写进授权范围，并且只精确命中它自己。
+func TestSingleLabelRule(t *testing.T) {
+	r, err := ParseRule("lab-oa")
+	if err != nil {
+		t.Fatalf("lab-oa 应可作为规则: %v", err)
+	}
+	if r.Kind != KindDomain || r.Domain != "lab-oa" {
+		t.Fatalf("规则解析错误: %+v", r)
+	}
+	c := New([]Rule{r})
+	if d := c.Check(Target{Kind: KindDomain, Value: "lab-oa"}); !d.Allow {
+		t.Fatalf("lab-oa 命中应放行, got %+v", d)
+	}
+	if d := c.Check(Target{Kind: KindDomain, Value: "lab-oa2"}); d.Allow {
+		t.Fatalf("lab-oa2 不应被 lab-oa 放行, got %+v", d)
+	}
+	// 裸 TLD 仍必须被拒。
+	if _, err := ParseRule("com"); err == nil {
+		t.Fatal("com 是裸 TLD，应报错")
+	}
+}
