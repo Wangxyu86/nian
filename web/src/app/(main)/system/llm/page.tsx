@@ -2,7 +2,7 @@
 
 import * as React from "react";
 
-import { Loader2Icon, PlugZapIcon, PlusIcon, RotateCcwIcon, SaveIcon, StarIcon, Trash2Icon } from "lucide-react";
+import { Loader2Icon, PlugZapIcon, PlusIcon, RotateCcwIcon, SaveIcon, StarIcon, Trash2Icon, ZapIcon } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 
@@ -23,10 +23,15 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api";
 import type { LLMProfile, LLMPoolStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { ModelField } from "./_components/model-field";
+
+import { RetryPolicyPanel } from "./_components/retry";
 
 // 思考强度档位（仅在开关打开时生效）。
 const EFFORT_LEVELS: { value: string; labelKey: string }[] = [
@@ -151,12 +156,15 @@ function NewProfileDialog({ onCreated }: { onCreated: (id: string) => void }) {
             </div>
             <div className="grid gap-2">
               <Label htmlFor="np-model">{t("llm.model")}</Label>
-              <Input
+              <ModelField
                 id="np-model"
-                className="font-mono"
                 placeholder="claude-opus-4-8"
                 value={model}
-                onChange={(e) => setModel(e.target.value)}
+                onChange={setModel}
+                provider={format}
+                baseUrl={baseUrl}
+                apiKey={apiKey}
+                proxy={proxy}
               />
             </div>
           </div>
@@ -296,6 +304,8 @@ export default function LLMPage() {
 
   const [pool, setPool] = React.useState<LLMPoolStatus | null>(null);
   const [poolBusy, setPoolBusy] = React.useState(false);
+  const [poolOpen, setPoolOpen] = React.useState(false);
+  const [tab, setTab] = React.useState("profiles");
   const [roles, setRoles] = React.useState<{ role: string; profile_id: string }[]>([]);
   const loadPool = React.useCallback(async () => {
     try {
@@ -474,28 +484,46 @@ export default function LLMPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
-      <div>
-        <h1 className="font-semibold text-xl tracking-tight">LLM</h1>
-        <p className="text-muted-foreground text-sm">{t("llm.subtitle")}</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="font-semibold text-xl tracking-tight">LLM</h1>
+          <p className="text-muted-foreground text-sm">{t("llm.subtitle")}</p>
+        </div>
+        <Button variant="outline" onClick={() => setPoolOpen(true)}>
+          <ZapIcon /> {t("llm.pool.button")}
+          {pool?.enabled && (
+            <Badge variant="outline" className="ml-1 border-emerald-400/50 text-emerald-600">
+              {t("llm.pool.on")}
+            </Badge>
+          )}
+        </Button>
       </div>
-      <div className="flex flex-1 flex-col gap-4 md:gap-6">
-        {/* LLM 故障转移(轮询)：无规则命中的额度耗尽/坏网络时自动切下一个配置 */}
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              {t("llm.pool.title")}
-              {pool?.enabled && (
-                <Badge variant="outline" className="border-emerald-400/50 text-emerald-600">
-                  {t("llm.pool.on")}
-                </Badge>
-              )}
-            </CardTitle>
-            <CardDescription>{t("llm.pool.desc")}</CardDescription>
-            <CardAction>
+      <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-4">
+        <TabsList>
+          <TabsTrigger value="profiles">{t("llm.tabs.profiles")}</TabsTrigger>
+          <TabsTrigger value="retry">{t("llm.tabs.retry")}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="profiles" className="flex flex-1 flex-col gap-4 md:gap-6">
+        {/* LLM 故障转移(轮询)：无规则命中的额度耗尽/坏网络时自动切下一个配置。
+            与 upstream 一致——收进右侧抽屉，主界面只留模型卡片。 */}
+        <Sheet open={poolOpen} onOpenChange={setPoolOpen}>
+          <SheetContent className="w-full overflow-y-auto sm:max-w-lg">
+            <SheetHeader>
+              <SheetTitle className="flex items-center gap-2">
+                {t("llm.pool.title")}
+                {pool?.enabled && (
+                  <Badge variant="outline" className="border-emerald-400/50 text-emerald-600">
+                    {t("llm.pool.on")}
+                  </Badge>
+                )}
+              </SheetTitle>
+              <SheetDescription>{t("llm.pool.desc")}</SheetDescription>
+            </SheetHeader>
+            <div className="flex items-center justify-between gap-3 px-4">
+              <span className="text-sm">{t("llm.pool.enableLabel")}</span>
               <Switch checked={!!pool?.enabled} disabled={poolBusy} onCheckedChange={togglePool} />
-            </CardAction>
-          </CardHeader>
-          <CardContent>
+            </div>
+            <div className="px-4 pb-4">
             {(pool?.chain?.length ?? 0) < 2 ? (
               <p className="text-sm text-muted-foreground">{t("llm.pool.needTwo")}</p>
             ) : (
@@ -574,8 +602,9 @@ export default function LLMPage() {
                 ))}
               </div>
             )}
-          </CardContent>
-        </Card>
+            </div>
+          </SheetContent>
+        </Sheet>
         {/* LLM 角色分工：各角色映射到某配置，各家 LLM 合理分工 */}
         <Card>
           <CardHeader>
@@ -603,8 +632,8 @@ export default function LLMPage() {
             </div>
           </CardContent>
         </Card>
-        <div className="grid grid-cols-1 gap-4 md:gap-6 lg:grid-cols-3">
-          <Card className="lg:order-2 lg:col-span-2">
+        <div className="flex flex-col gap-4 md:gap-6">
+          <Card>
             <CardHeader>
               <CardTitle>
                 {selected ? (
@@ -652,12 +681,16 @@ export default function LLMPage() {
 
                 <div className="grid gap-2">
                   <Label htmlFor="model">{t("llm.model")}</Label>
-                  <Input
+                  <ModelField
                     id="model"
-                    className="font-mono"
                     placeholder="claude-opus-4-8"
                     value={model}
-                    onChange={(e) => setModel(e.target.value)}
+                    onChange={setModel}
+                    provider={format}
+                    baseUrl={baseUrl}
+                    apiKey={apiKey}
+                    proxy={proxy}
+                    profileId={Number(selectedId ?? 0) || undefined}
                   />
                 </div>
 
@@ -794,7 +827,7 @@ export default function LLMPage() {
             )}
           </Card>
 
-          <Card className="lg:order-1">
+          <Card>
             <CardHeader className="has-data-[slot=card-action]:grid-cols-[1fr_auto]">
               <CardTitle>Profiles</CardTitle>
               <CardDescription>{t("llm.profilesDesc")}</CardDescription>
@@ -807,7 +840,7 @@ export default function LLMPage() {
                 />
               </CardAction>
             </CardHeader>
-            <CardContent className="grid gap-3">
+            <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {profiles.map((p) => (
                 // biome-ignore lint/a11y/useSemanticElements: row wraps its own action buttons, so a native <button> would nest buttons (invalid HTML)
                 <div
@@ -892,7 +925,11 @@ export default function LLMPage() {
             </CardContent>
           </Card>
         </div>
-      </div>
+        </TabsContent>
+        <TabsContent value="retry" className="mt-0">
+          <RetryPolicyPanel />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

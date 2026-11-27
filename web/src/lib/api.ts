@@ -16,7 +16,11 @@ import type {
   TaskAssetView, SSProject, SSTask, ConvTokenSummary,
   RBACUser, RBACRole, RBACMe, AuditLog, ReportJob, Enrichment, FindingDetailResp, EnrichJob, FindingEvidenceItem,
   ReportSettings, ReportRecord, ReportTemplate,
-  KnowledgeDoc, KnowledgeHit, KnowledgeConfig, KnowledgeLog, ProjectDocCard,
+  KnowledgeDoc, KnowledgeHit, KnowledgeConfig, KnowledgeLog, ProjectDocCard, KnowledgePackRow,
+  KnowledgeUsageResp,
+  ScopeRequestRow, ScopeAuditRow,
+  ScoreItemRow, ScoreSummaryRow, ScoreRubricRow,
+  LLMRetryPolicy,
   UpdateCheck,
 } from "@/lib/types";
 
@@ -133,8 +137,19 @@ export const api = {
 
   // ---- tasks ----
   tasks: () => get<{ tasks: Task[]; active: string }>("/tasks").then((r) => ({ tasks: arr(r.tasks), active: r.active ?? "" })),
-  createTask: (name: string, description: string, goal: string, llmProfileId?: number, timeoutSeconds?: number, egress?: string, draftId?: string) =>
-    post<Task>("/tasks", { name, description, goal, llm_profile_id: llmProfileId ?? null, timeout_seconds: timeoutSeconds ?? 0, egress: egress ?? "", draft_id: draftId ?? "" }),
+  createTask: (name: string, description: string, goal: string, llmProfileId?: number, timeoutSeconds?: number, egress?: string, draftId?: string, scope?: string, scopeCompany?: string, rubricIds?: number[]) =>
+    post<Task>("/tasks", {
+      name, description, goal,
+      llm_profile_id: llmProfileId ?? null,
+      timeout_seconds: timeoutSeconds ?? 0,
+      egress: egress ?? "",
+      draft_id: draftId ?? "",
+      // 建任务时声明测试范围 = 人类确认，直接落 active；不填则该单位没有任何可用范围，
+      // agent 的网络动作会被文本层与代理层直接拒绝。
+      ...(scope ? { scope, scope_company: scopeCompany ?? "" } : {}),
+      // 评分标准：选了才把标准里的得分点实例化到本任务；不选就是普通渗透任务。
+      ...(rubricIds && rubricIds.length > 0 ? { rubric_ids: rubricIds } : {}),
+    }),
   // ---- project knowledge (新建任务上传的授权书/范围/评分规则/已获取凭据；确定性注入 planner/worker) ----
   uploadProjectDoc: async (file: File, draftId: string, toRag: boolean) => {
     const fd = new FormData();
@@ -153,6 +168,8 @@ export const api = {
     del<{ ok: boolean }>(`/tasks/project-docs?draft_id=${encodeURIComponent(draftId)}&id=${id}`),
   listTaskProjectDocs: (taskId: string) =>
     get<{ docs: ProjectDocCard[] }>(`/tasks/${taskId}/project-docs`).then((r) => arr(r.docs)),
+  // 任务实际用到的知识：项目知识（确定性注入）+ 全局知识（清单注入 / 检索命中）。
+  taskKnowledgeUsage: (taskId: string) => get<KnowledgeUsageResp>(`/tasks/${taskId}/knowledge-usage`),
   deleteTask: (id: string) => del<{ deleted: number }>(`/tasks/${id}`),
   controlTask: (id: string, action: "pause" | "resume" | "rerun") => post<{ id: string; paused: boolean; status?: string }>(`/tasks/${id}/control`, { action }),
   updateTask: (id: string, body: { name?: string; description?: string; goal?: string; timeout_seconds?: number; llm_profile_id?: number | null; egress?: string }) =>
@@ -333,6 +350,51 @@ export const api = {
   saveKnowledgeConfig: (body: Partial<KnowledgeConfig>) => put<{ ok: boolean }>(`/knowledge/config`, body),
   testKnowledgeEmbedder: () => post<{ ok: boolean; dim: number }>(`/knowledge/config/test`, {}),
   reindexKnowledge: () => post<{ ok: boolean; indexed: number }>(`/knowledge/reindex`, {}),
+
+  // ---- 知识包与审核 ----
+  // 检索侧只认 status='active'，所以"新导入"和"能被打靶用"是两件事：前者进 draft，
+  // 人工放行才变 active。发布/撤回都以整包为单位，回滚时不会漏掉任何一篇。
+  knowledgePacks: () =>
+    get<{
+      packs: KnowledgePackRow[];
+      pending: number;
+      active: number;
+      archived: number;
+      require_review: boolean;
+    }>(`/knowledge/packs`),
+  createKnowledgePack: (body: { name: string; version?: string; description?: string }) =>
+    post<{ ok: boolean; id: number }>(`/knowledge/packs`, body),
+  knowledgePack: (id: number) =>
+    get<{ pack: KnowledgePackRow; docs: KnowledgeDoc[] }>(`/knowledge/packs/${id}`),
+  publishKnowledgePack: (id: number) =>
+    post<{ ok: boolean; published_docs: number }>(`/knowledge/packs/${id}/publish`, {}),
+  archiveKnowledgePack: (id: number) =>
+    post<{ ok: boolean; archived_docs: number }>(`/knowledge/packs/${id}/archive`, {}),
+  restoreKnowledgePack: (id: number) =>
+    post<{ ok: boolean; restored_docs: number }>(`/knowledge/packs/${id}/restore`, {}),
+  assignKnowledgePack: (id: number, docIds: number[]) =>
+    post<{ ok: boolean; assigned: number }>(`/knowledge/packs/${id}/assign`, { doc_ids: docIds }),
+  setKnowledgeDocStatus: (id: number, status: string) =>
+    post<KnowledgeDoc>(`/knowledge/${id}/status`, { status }),
+  setKnowledgeReview: (requireReview: boolean) =>
+    post<KnowledgeConfig>(`/knowledge/config/review`, { require_review: requireReview }),
+
+  // ---- 评分标准集 ----
+  // 一份标准 = 一批结构化评分项。任务建的时候挑（可多选），不挑就不算分。
+  rubrics: () => get<{ rubrics: ScoreRubricRow[] }>(`/rubrics`).then((r) => arr(r.rubrics)),
+  rubric: (id: number) => get<ScoreRubricRow & { items: ScoreItemRow[] }>(`/rubrics/${id}`),
+  createRubric: (body: { name: string; description?: string; source?: string; source_name?: string; items: ScoreItemRow[] }) =>
+    post<{ ok: boolean; id: number }>(`/rubrics`, body),
+  updateRubric: (id: number, body: { name?: string; description?: string; items?: ScoreItemRow[] }) =>
+    put<{ ok: boolean }>(`/rubrics/${id}`, body),
+  deleteRubric: (id: number) => del<{ ok: boolean }>(`/rubrics/${id}`),
+  // 只解析预览，不落库：解析结果必须人工核对过才允许存成标准。
+  parseRubric: (text: string) =>
+    post<{ ok: boolean; count: number; items: ScoreItemRow[] }>(`/rubrics/parse`, { text }),
+  taskRubrics: (taskId: string) =>
+    get<{ rubric_ids: number[] }>(`/tasks/${taskId}/rubrics`).then((r) => arr(r.rubric_ids)),
+  setTaskRubrics: (taskId: string, ids: number[]) =>
+    post<{ ok: boolean; added: number; removed: number; rubric_ids: number[] }>(`/tasks/${taskId}/rubrics`, { rubric_ids: ids }),
   uploadKnowledgeDoc: async (file: File, scope: string, taskId: number, category: string) => {
     const fd = new FormData();
     fd.append("file", file);
@@ -460,6 +522,21 @@ export const api = {
   llmRoles: () => get<{ roles: { role: string; profile_id: string }[] }>("/llm/roles").then((r) => arr(r.roles)),
   setLLMRole: (role: string, profileId: string) =>
     post<{ ok: boolean }>("/llm/roles", { role, profile_id: Number(profileId) || 0 }),
+  // LLM 重试与退避（五层）。后端回 {policy,defaults}，这里只把 policy 交出去，
+  // 页面拿到的就是可直接编辑的当前值；defaults 留着以后做「恢复默认」提示用。
+  llmRetryPolicy: () =>
+    get<{ policy: LLMRetryPolicy; defaults: LLMRetryPolicy }>("/llm/retry-policy").then((r) => r.policy),
+  saveLLMRetryPolicy: (p: LLMRetryPolicy) =>
+    post<{ policy: LLMRetryPolicy; defaults: LLMRetryPolicy }>("/llm/retry-policy", p).then((r) => r.policy),
+  // 按 base_url + key 问接口要模型列表（省掉手抄模型名）。
+  listLLMModels: (body: {
+    provider?: string;
+    format?: string;
+    base_url?: string;
+    api_key?: string;
+    proxy?: string;
+    profile_id?: number;
+  }) => post<{ ok: boolean; models?: string[]; error?: string; endpoint?: string }>("/llm/models", body),
 
   // ---- agents ----
   agents: () => get<{ agents: Agent[] }>("/agents").then((r) => arr(r.agents)),
@@ -683,4 +760,31 @@ export const api = {
     p.set("offset", String(opts.offset ?? 0));
     return get<{ logs: AuditLog[]; total: number }>(`/audit/logs?${p.toString()}`);
   },
+
+  // ---- RoE 授权范围（scope）----
+  // agent 只能"申请"，不能直接扩大范围；批准动作必须由人在审批页上做。
+  scopeRequests: (status?: string) =>
+    get<{ requests: ScopeRequestRow[] }>(
+      `/scope/requests${status ? `?status=${encodeURIComponent(status)}` : ""}`,
+    ).then((r) => arr(r.requests)),
+  scopeDecide: (id: number, approve: boolean, note?: string) =>
+    post<{ ok: boolean; approved: boolean }>(`/scope/requests/${id}/decide`, { approve, note: note ?? "" }),
+  scopeAudit: (taskId?: number, limit = 100) =>
+    get<{ audit: ScopeAuditRow[] }>(
+      `/scope/audit?limit=${limit}${taskId ? `&task_id=${taskId}` : ""}`,
+    ).then((r) => arr(r.audit)),
+
+  // ---- 评分项：导入 → agent 声称 → 人工复核 → 汇总 ----
+  scoreTask: (taskId: string) =>
+    get<{ summary: ScoreSummaryRow; items: ScoreItemRow[] }>(`/tasks/${taskId}/score`),
+  scoreImport: (taskId: string, items: Partial<ScoreItemRow>[]) =>
+    post<{ ok: boolean; added: number; total_items: number }>(`/tasks/${taskId}/score/import`, { items }),
+  // 把评分标准原文交给模型整理成评分项草稿（不落库，返回给前端核对后再 import）。
+  scoreParse: (taskId: string, text: string) =>
+    post<{ ok: boolean; count: number; items: ScoreItemRow[] }>(`/tasks/${taskId}/score/parse`, { text }),
+  scoreReview: (taskId: string, key: string, approve: boolean, note?: string) =>
+    post<{ ok: boolean; state: string }>(`/tasks/${taskId}/score/${encodeURIComponent(key)}/review`, {
+      approve,
+      note: note ?? "",
+    }),
 };

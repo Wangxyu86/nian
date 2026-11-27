@@ -1,7 +1,7 @@
 // AntiFox domain model — types used across the UI.
 // Derived from the functional spec (section 7: 关键数据形状).
 
-export type TaskStatus = "created" | "running" | "paused" | "done" | "failed" | "timeout";
+export type TaskStatus = "created" | "running" | "paused" | "done" | "failed" | "timeout" | "blocked";
 export type EngineMode = "exploring" | "paused" | "stalled" | "idle";
 
 export interface Task {
@@ -10,6 +10,7 @@ export interface Task {
   description: string;
   goal: string;
   status: TaskStatus;
+  status_note?: string; // blocked 时引擎写下的停机理由
   created_at: string;
   created_unix?: number; // created_at as unix seconds (run-duration calc)
   completed_at?: string; // RFC3339 finish time (done/failed); "" if unfinished
@@ -27,6 +28,12 @@ export interface Task {
   llm_profile_id?: number; // LLM profile used; absent = default profile
   timeout_seconds?: number; // 任务级超时(秒); 0/absent = 不限时 (edit prefill)
   egress?: string; // 出口代理: ''=跟随全局 | 'direct'=直连 | 'proxy'=走全局代理
+  // 评分参考值（只有挂了评分标准的任务才有值）。
+  // 口径：agent 声称的得分点直接累加，不做人工复核 —— 这个数字只是给 agent 的
+  // 作业指引做得准不准的参考，不构成演练成绩。
+  score_points?: number;
+  score_items?: number;
+  rubrics?: number; // 挂了几份评分标准；0/undefined = 普通任务，不参与计分
 }
 
 // ---- Asset graph (global, shared across tasks) ----
@@ -824,9 +831,28 @@ export interface KnowledgeDoc {
   file_name?: string;
   bytes: number;
   indexed: boolean;
+  status: "draft" | "active" | "archived";
+  pack_id?: number;
   chunks: number;
   created_at: string;
   updated_at: string;
+}
+
+/** 知识包：一批知识的整体，也是"发错了"时回滚的单位。 */
+export interface KnowledgePackRow {
+  id: number;
+  name: string;
+  version: string;
+  description: string;
+  status: "draft" | "published" | "archived";
+  created_by: string;
+  published_by: string;
+  published_at?: string;
+  created_at: string;
+  updated_at: string;
+  docs: number;
+  drafts: number;
+  actives: number;
 }
 
 export interface KnowledgeHit {
@@ -848,6 +874,7 @@ export interface KnowledgeConfig {
   semantic_ready: boolean;
   docs_global: number;
   docs_task: number;
+  require_review: boolean;
   api_key?: string; // write-only
 }
 
@@ -870,4 +897,156 @@ export interface ProjectDocCard {
   name: string;
   chars: number;
   preview: string;
+}
+
+// ---- 任务实际用到的知识 ----
+//
+// 两个来源性质不同，界面必须区分：
+//   project_docs   —— 本任务上传，确定性注入（模型一定读到过全文）；
+//   global_injected —— 全局库的清单 + 摘要注入（模型知道"有这些"，正文要检索）；
+//   global_retrieved —— 模型的 search_knowledge 真的命中过（hits 次数）。
+export interface KnowledgeDigestRow {
+  id: number;
+  title: string;
+  category: string;
+  source: string;
+  preview: string;
+}
+
+export interface KnowledgeRetrievedRow {
+  doc_id: number;
+  title: string;
+  kind: string;   // retrieved
+  hits: number;
+  last_at: string;
+}
+
+export interface KnowledgeUsageResp {
+  project_docs: ProjectDocCard[] | null;
+  global_injected: KnowledgeDigestRow[] | null;
+  global_total: number;
+  global_retrieved: KnowledgeRetrievedRow[] | null;
+  project_preferred: boolean;
+}
+
+// ---- 评分标准集（知识库侧）----
+//
+// 一份标准 = 一批结构化评分项。任务建的时候从这些标准里挑（可多选），
+// 不挑就是普通渗透任务、不算分。
+export interface ScoreRubricRow {
+  id: number;
+  name: string;
+  description: string;
+  source: string;      // upload | manual
+  source_name: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  item_count: number;
+  max_points: number;
+}
+
+// ---- RoE 授权范围（scope）----
+
+export interface ScopeRequestRow {
+  id: number;
+  task_id?: number;
+  company_id?: number;
+  kind: string;               // domain | ip | cidr
+  value: string;
+  raw: string;
+  reason?: string;
+  status: string;             // pending | approved | rejected
+  requested_by: string;
+  decided_by?: string;
+  decided_at?: string;
+  note?: string;
+  created_at: string;
+}
+
+export interface ScopeAuditRow {
+  id: number;
+  task_id: number;
+  tool_name: string;
+  targets: string[];
+  decision: string;           // allow | deny
+  rule?: string;
+  reason?: string;
+  created_at: string;
+}
+
+export interface CompanyScopeRow {
+  id: number;
+  company_id: number;
+  kind: string;
+  domain?: string;
+  net?: string;
+  raw: string;
+  reason?: string;
+  status?: string;
+  source?: string;
+  confirmed_by?: string;
+  confirmed_at?: string;
+}
+
+// ---- 评分项（演练评分标准的结构化落地）----
+export interface ScoreItemRow {
+  id: number;
+  task_id: number;
+  key: string;
+  name: string;
+  group_name?: string;
+  points: number;
+  cap?: number;
+  requirement?: string;
+  // 限定这条得分点必须在哪个目标上取证（如 127.0.0.1:8090）。
+  // 带 hint 的条目，report_finding 的证据若来自别处会被后端直接拒绝。
+  target_hint?: string;
+  state: "pending" | "claimed" | "verified" | "rejected";
+  finding_id?: number;
+  evidence?: string;
+  note?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface ScoreGroupRow {
+  group: string;
+  points: number;
+  cap: number;
+  cap_points: number;
+  items: number;
+  verified: number;
+  claimed: number;
+}
+
+export interface ScoreSummaryRow {
+  task_id: number;
+  total: number;
+  pending: number;
+  max_points: number;
+  items: number;
+  verified: number;
+  claimed: number;
+  rejected: number;
+  groups: ScoreGroupRow[];
+}
+
+// ---- LLM 重试与退避（五层）----
+// 与后端 db.RetryRule 同构：attempts 0=用内置默认 / -1=关闭该层 / >0=用该值；
+// interval_ms 0=用该层原本的指数退避 / >0=改用固定毫秒间隔。
+export interface LLMRetryRule {
+  attempts: number;
+  interval_ms: number;
+}
+
+export interface LLMRetryOverride {
+  connect: LLMRetryRule;
+  empty: LLMRetryRule;
+  stream: LLMRetryRule;
+}
+
+export interface LLMRetryPolicy extends LLMRetryOverride {
+  breaker: LLMRetryRule;
+  intent: LLMRetryRule;
 }

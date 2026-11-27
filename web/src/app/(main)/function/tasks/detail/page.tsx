@@ -45,6 +45,7 @@ import { ReportTab } from "./_tabs/report-tab";
 import { InterceptTab } from "./_tabs/intercept-tab";
 import { AssetsTab } from "./_tabs/assets-tab";
 import { KnowledgeTab } from "./_tabs/knowledge-tab";
+import { ScoreTab } from "./_tabs/score-tab";
 
 const TAB_VALUES = [
   "sessions",
@@ -52,6 +53,7 @@ const TAB_VALUES = [
   "graph",
   "findings",
   "assets",
+  "score",
   "knowledge",
   "intercept",
   "report",
@@ -135,6 +137,19 @@ function TaskDetailInner() {
     }
   }
 
+  // blocked 不是用户按的暂停，不能走 togglePause（那会反过来发 pause）。
+  // 它只有一个操作：告诉引擎「我补了资料/改了范围，再试一次」。
+  async function resumeBlocked() {
+    try {
+      await api.controlTask(id, "resume");
+      setPaused(false);
+      toast.success(tr("taskDetail.toast.resumed"));
+      load();
+    } catch (e) {
+      toast.error(tr("taskDetail.toast.opFailed", { msg: (e as Error).message }));
+    }
+  }
+
   function openEdit() {
     if (task) setForm(taskFormFromTask(task));
     setEditOpen(true);
@@ -179,9 +194,10 @@ function TaskDetailInner() {
   }
 
   const engineMode = paused ? "paused" : task.engine_mode ?? "idle";
-  // 停机态 = 终态(done/failed/timeout) 或 stalled → 可「继续运行」。
+  // 停机态 = 终态(done/failed/timeout)、stalled 或 blocked → 可「继续运行」。
   const terminal = ["done", "failed", "timeout"].includes(task.status);
-  const stopped = terminal || !!task.stalled || task.engine_mode === "stalled";
+  const blocked = task.status === "blocked";
+  const stopped = terminal || !!task.stalled || task.engine_mode === "stalled" || blocked;
 
   return (
     <Tabs
@@ -198,8 +214,12 @@ function TaskDetailInner() {
               <ArrowLeftIcon />
             </Link>
           </Button>
-          <h1 className="max-w-md truncate text-sm font-semibold" title={task.description}>
-            {task.description}
+          {/* 标题优先显示任务名称（用户填的「任务名称」），没有名称时退回目标描述 */}
+          <h1
+            className="max-w-md truncate text-base font-semibold"
+            title={task.name || task.description}
+          >
+            {task.name || task.description || tr("taskDetail.header.untitled")}
           </h1>
           <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
             {task.id}
@@ -214,12 +234,17 @@ function TaskDetailInner() {
             <Button size="sm" variant="outline" onClick={openEdit}>
               <PencilIcon /> {tr("taskDetail.header.edit")}
             </Button>
-            {stopped && (
+            {stopped && !blocked && (
               <Button size="sm" variant="default" onClick={rerun}>
                 <RotateCwIcon /> {tr("taskDetail.header.rerun")}
               </Button>
             )}
-            {!terminal && (
+            {blocked && (
+              <Button size="sm" variant="default" onClick={resumeBlocked}>
+                <PlayIcon /> {tr("taskDetail.header.resume")}
+              </Button>
+            )}
+            {!terminal && !blocked && (
               <Button
                 size="sm"
                 variant={paused ? "default" : "outline"}
@@ -232,6 +257,11 @@ function TaskDetailInner() {
           </div>
         </div>
         <p className="truncate text-xs text-muted-foreground">{task.goal}</p>
+        {blocked && task.status_note ? (
+          <p className="mt-1 rounded-md border border-red-500/30 bg-red-500/10 px-2 py-1 text-xs leading-relaxed text-red-600 dark:text-red-400">
+            {task.status_note}
+          </p>
+        ) : null}
         {/* Tabs */}
         <TabsList variant="default">
           {TAB_VALUES.map((v) => (
@@ -263,6 +293,9 @@ function TaskDetailInner() {
         </TabsContent>
         <TabsContent value="assets" className="mt-0">
           <AssetsTab taskId={id} />
+        </TabsContent>
+        <TabsContent value="score" className="mt-0">
+          <ScoreTab taskId={id} />
         </TabsContent>
         <TabsContent value="knowledge" className="mt-0">
           <KnowledgeTab taskId={id} />

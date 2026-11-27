@@ -191,7 +191,7 @@ export default function TasksPage() {
       return;
     }
     try {
-      await api.createTask(v.name, v.description, v.goal, v.llmProfileId, v.timeoutSeconds, v.egress, draftId);
+      await api.createTask(v.name, v.description, v.goal, v.llmProfileId, v.timeoutSeconds, v.egress, draftId, v.scope, v.scopeCompany, v.rubricIds);
       toast.success(t("tasks.toast.created"));
       setForm(BLANK_TASK_FORM);
       setDraftId("");
@@ -324,6 +324,8 @@ export default function TasksPage() {
                   values={form}
                   onChange={patchForm}
                   profiles={profiles}
+                  showScope
+                  showRubrics
                 />
                 <div className="mt-6 border-t pt-6">
                   <ProjectKnowledgeUpload draftId={draftId} onDraftChange={setDraftId} />
@@ -351,11 +353,12 @@ export default function TasksPage() {
           <Table className="**:data-[slot='table-cell']:px-4 **:data-[slot='table-head']:px-4">
             <TableHeader className="[&_tr]:border-t">
               <TableRow>
-                <TableHead className="font-mono">ID</TableHead>
+                <TableHead>{t("tasks.name")}</TableHead>
                 <TableHead>{t("tasks.description")}</TableHead>
                 <TableHead>{t("tasks.goal")}</TableHead>
                 <TableHead>{t("common.status")}</TableHead>
                 <TableHead className="text-center">{t("tasks.goalProgress")}</TableHead>
+                    <TableHead className="text-center">{t("tasks.score")}</TableHead>
                 <TableHead className="text-right">{t("common.createdAt")}</TableHead>
                 <TableHead className="text-right">{t("tasks.duration")}</TableHead>
                 <TableHead className="text-right">Token</TableHead>
@@ -365,27 +368,58 @@ export default function TasksPage() {
             <TableBody>
               {paginated.map((task) => (
                 <TableRow key={task.id} className="group border-border/60">
-                  <TableCell>
-                    <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-xs">{task.id}</code>
-                  </TableCell>
                   <TableCell className="font-medium">
+                    {/* 名称放最左：一排任务扫过去，人先认出"这是哪个单位的"，再看细节。 */}
                     <div className="flex max-w-xs items-center gap-2">
-                      <span className="truncate" title={task.description}>
-                        {task.description}
+                      <span className="truncate" title={task.name || task.description}>
+                        {task.name || task.description || "—"}
                       </span>
                       {task.active && (
                         <StarIcon className="size-4 shrink-0 fill-amber-400 text-amber-400" />
                       )}
                     </div>
+                    <code className="text-muted-foreground font-mono text-[11px]">#{task.id}</code>
+                  </TableCell>
+                  <TableCell className="text-muted-foreground max-w-xs truncate" title={task.description}>
+                    {task.description || "—"}
                   </TableCell>
                   <TableCell className="text-muted-foreground max-w-xs truncate">{task.goal}</TableCell>
                   <TableCell>
-                    <StatusBadge domain="task" value={task.status} dot />
+                    <div className="flex flex-col items-start gap-1">
+                      <StatusBadge domain="task" value={task.status} dot />
+                      {/* blocked = 引擎自己停的。理由必须就在列表上，不能藏在详情页里，
+                          否则用户只会看到"停在那儿了"却不知道为什么。 */}
+                      {task.status === "blocked" && task.status_note ? (
+                        <span
+                          className="text-muted-foreground line-clamp-2 max-w-[15rem] text-xs leading-snug"
+                          title={task.status_note}
+                        >
+                          {task.status_note}
+                        </span>
+                      ) : null}
+                    </div>
                   </TableCell>
                   <TableCell className="text-muted-foreground text-center text-xs tabular-nums">
                     {typeof task.goals_total === "number" && task.goals_total > 0
                       ? `${task.goals_met}/${task.goals_total}`
                       : <span className="text-muted-foreground">—</span>}
+                  </TableCell>
+                  {/* 得分列：挂了评分标准的任务、或手动导入过评分项的任务才有值；
+                      两者都没有就是普通渗透任务，显示 —（不是 0，别让人误以为一分没拿到）。
+                      口径是参考值：agent 声称得分点即累加，不做人工复核。 */}
+                  <TableCell className="text-center text-xs tabular-nums">
+                    {(task.rubrics ?? 0) > 0 || (task.score_items ?? 0) > 0 ? (
+                      <span className="inline-flex flex-col items-center leading-tight">
+                        <span className="font-medium">{task.score_points ?? 0}</span>
+                        {(task.score_items ?? 0) > 0 && (
+                          <span className="text-[11px] text-muted-foreground">
+                            {task.score_items} 条
+                          </span>
+                        )}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
                   </TableCell>
                   <TableCell className="text-muted-foreground text-right text-xs whitespace-nowrap tabular-nums">
                     {fmtDateTime(task.created_unix)}
@@ -428,9 +462,10 @@ export default function TasksPage() {
                   <TableCell className="sticky right-0 z-10 bg-card text-right shadow-[-1px_0_0_0_hsl(var(--border))] group-hover:bg-muted/50">
                     {(() => {
                       const terminal = ["done", "failed", "timeout"].includes(task.status);
+                      const blocked = task.status === "blocked";
                       const paused = !!task.paused;
                       const stalled = !!task.stalled || task.engine_mode === "stalled";
-                      const stopped = terminal || stalled;
+                      const stopped = terminal || stalled || blocked;
                       return (
                         <div className="flex items-center justify-end gap-2">
                           <Button asChild size="sm">
@@ -445,12 +480,19 @@ export default function TasksPage() {
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
-                              {!terminal && (
+                              {!terminal && !blocked && (
                                 <DropdownMenuItem
                                   onSelect={() => control(task.id, paused ? "resume" : "pause")}
                                 >
                                   {paused ? <PlayIcon /> : <PauseIcon />}
                                   {paused ? t("tasks.resume") : t("tasks.pause")}
+                                </DropdownMenuItem>
+                              )}
+                              {/* blocked 用「继续运行」而不是「重跑」：它只是停在那儿，
+                                  探索图是完整的，重跑会重置时钟、白白丢掉已跑过的时间片。 */}
+                              {blocked && (
+                                <DropdownMenuItem onSelect={() => control(task.id, "resume")}>
+                                  <PlayIcon /> {t("tasks.resume")}
                                 </DropdownMenuItem>
                               )}
                               {stopped && (

@@ -4,6 +4,7 @@ import * as React from "react";
 
 import {
   BrainIcon,
+  ClipboardListIcon,
   DatabaseIcon,
   FileUpIcon,
   Loader2Icon,
@@ -16,6 +17,7 @@ import {
   TrashIcon,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
 import { Badge } from "@/components/ui/badge";
@@ -49,6 +51,7 @@ function fmtSize(n: number): string {
 
 export default function KnowledgePage() {
   const { t } = useTranslation();
+  const router = useRouter();
   const [docs, setDocs] = React.useState<KnowledgeDoc[]>([]);
   const [cfg, setCfg] = React.useState<KnowledgeConfig | null>(null);
   const [scope, setScope] = React.useState("");
@@ -195,6 +198,9 @@ export default function KnowledgePage() {
         </div>
         <div className="flex items-center gap-2">
           {statusBadge}
+          <Button size="sm" variant="outline" onClick={() => router.push("/system/knowledge/rubrics")}>
+            <ClipboardListIcon /> {t("knowledge.rubricsTitle")}
+          </Button>
           <Button size="sm" variant="outline" onClick={openLogs}><ScrollTextIcon /> {t("knowledge.logsTitle")}</Button>
           <Button size="sm" variant="outline" onClick={openCfg}><Settings2Icon /> {t("knowledge.configTitle")}</Button>
         </div>

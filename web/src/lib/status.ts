@@ -50,7 +50,7 @@ interface StatusMeta {
 // 在 statusMeta() 访问时经 i18n.t() 取译文 → 消费端零改动，切换语言随组件重渲染即时更新。
 const tones = {
   intent: { open: "slate", running: "blue", done: "green", blocked: "red", exhausted: "violet" },
-  task: { created: "slate", running: "blue", paused: "amber", done: "green", failed: "red", timeout: "amber" },
+  task: { created: "slate", running: "blue", paused: "amber", done: "green", failed: "red", timeout: "amber", blocked: "red" },
   severity: { critical: "crimson", high: "red", medium: "amber", low: "slate" },
   engine: { exploring: "blue", paused: "amber", stalled: "red", idle: "neutral" },
   goal: { open: "blue", met: "green", abandoned: "slate" },

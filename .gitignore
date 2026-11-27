@@ -15,6 +15,8 @@ web/.next/
 web/tsconfig.tsbuildinfo
 web/next-env.d.ts
 *.local
+# 本仓库沿用上游的 package-lock.json；本地用 pnpm 安装时不提交生成的锁文件
+web/pnpm-lock.yaml
 
 # development tools
 .playwright-mcp/
