@@ -178,7 +178,7 @@ func (s *CompanyStore) AddScope(companyID int64, lines []string, reason string) 
 			errors = append(errors, fmt.Sprintf("%s: %v", line, err))
 			continue
 		}
-		inserted, err := s.insertScopeRule(companyID, rule, reason)
+		inserted, err := s.insertScopeRule(companyID, rule, reason, "")
 		if err != nil {
 			invalid++
 			errors = append(errors, fmt.Sprintf("%s: %v", line, err))
@@ -199,26 +199,60 @@ func (s *CompanyStore) AddScope(companyID int64, lines []string, reason string) 
 
 // insertScopeRule inserts a scope rule. Returns (inserted, error):
 // inserted=false means ON CONFLICT DO NOTHING triggered (duplicate), not an error.
-func (s *CompanyStore) insertScopeRule(companyID int64, rule ParsedScope, reason string) (inserted bool, err error) {
+// confirmedBy 非空表示这是人类确认的范围（落 confirmed_by/confirmed_at）；
+// 为空则沿用 legacy 语义（历史上 agent 自写的范围）。
+func (s *CompanyStore) insertScopeRule(companyID int64, rule ParsedScope, reason, confirmedBy string) (inserted bool, err error) {
+	source := "legacy"
+	if confirmedBy != "" {
+		source = "human"
+	}
 	var res interface{ RowsAffected() (int64, error) }
 	if rule.Kind == "domain" {
 		res, err = s.db.Exec(`
-INSERT INTO company_scope(company_id, kind, domain, raw, reason)
-VALUES ($1, 'domain', $2, $3, $4)
+INSERT INTO company_scope(company_id, kind, domain, raw, reason, status, source, confirmed_by, confirmed_at)
+VALUES ($1, 'domain', $2, $3, $4, 'active', $5, NULLIF($6, ''), now())
 ON CONFLICT ON CONSTRAINT uq_sv2_domain DO NOTHING`,
-			companyID, rule.Domain, rule.Raw, reason)
+			companyID, rule.Domain, rule.Raw, reason, source, confirmedBy)
 	} else {
 		res, err = s.db.Exec(`
-INSERT INTO company_scope(company_id, kind, net, raw, reason)
-VALUES ($1, $2, $3::cidr, $4, $5)
+INSERT INTO company_scope(company_id, kind, net, raw, reason, status, source, confirmed_by, confirmed_at)
+VALUES ($1, $2, $3::cidr, $4, $5, 'active', $6, NULLIF($7, ''), now())
 ON CONFLICT ON CONSTRAINT uq_sv2_net DO NOTHING`,
-			companyID, rule.Kind, rule.Net, rule.Raw, reason)
+			companyID, rule.Kind, rule.Net, rule.Raw, reason, source, confirmedBy)
 	}
 	if err != nil {
 		return false, err
 	}
 	n, _ := res.RowsAffected()
 	return n > 0, nil
+}
+
+// AddScopeConfirmed 是「人类明确确认」的加范围入口：写入 status='active'、
+// source='human'，并记录确认人。UI 上手工维护授权范围走这里。
+func (s *CompanyStore) AddScopeConfirmed(companyID int64, lines []string, reason, confirmedBy string) (added, skipped, invalid int, errs []string) {
+	for _, line := range lines {
+		rule, err := ParseScopeLine(line)
+		if err != nil {
+			invalid++
+			errs = append(errs, fmt.Sprintf("%s: %v", line, err))
+			continue
+		}
+		inserted, err := s.insertScopeRule(companyID, rule, reason, confirmedBy)
+		if err != nil {
+			invalid++
+			errs = append(errs, fmt.Sprintf("%s: %v", line, err))
+			continue
+		}
+		if inserted {
+			added++
+		} else {
+			skipped++
+		}
+	}
+	if added > 0 {
+		_ = s.attributeByCompany(companyID)
+	}
+	return
 }
 
 // RecomputeAttribution clears all company attribution on assets and rebuilds

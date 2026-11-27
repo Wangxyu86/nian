@@ -345,19 +345,49 @@ WHERE e.exploration_id=$1 AND e.rel=$2 AND n.kind='finding'`, s.expID, RelYields
 	return out, rows.Err()
 }
 
-// Frontier returns open intents ordered by priority desc then id (FIFO tiebreak).
+// Frontier returns open intents ordered by *effective* priority then id.
+//
+// 原始 priority 是 planner 在生成意图那一刻的判断，但一个方向排队越久，说明它
+// 越被忽视 —— 纯 priority 排序会让低优先级方向长期饥饿（高分方向不断被新意图
+// 补充，低分方向永远排在末尾），表现为"agent 一直围着同一类事转"。
+// 这里把等待时长折成优先级加成：每等 10 分钟 +1，最多 +12；原始优先级仍是
+// 主权重（一次加成不会让 12 分的差距被翻盘，只在差距很小时改变顺序）。
 func (s *ExplorationStore) Frontier(limit int) ([]*Node, error) {
 	if limit <= 0 {
 		limit = 50
 	}
 	rows, err := s.db.Query(`SELECT `+nodeCols+` FROM exploration_nodes
 WHERE exploration_id=$1 AND kind='intent' AND state='open'
-ORDER BY priority DESC, id ASC LIMIT $2`, s.expID, limit)
+ORDER BY (priority + LEAST(GREATEST(EXTRACT(EPOCH FROM (now() - created_at)) / 600, 0), 12)) DESC,
+         priority DESC, id ASC
+LIMIT $2`, s.expID, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	return scanNodes(rows)
+}
+
+// IntentAgeMinutes 返回一个意图从创建到现在的等待分钟数（用于提示词里展示
+// "这个方向已经等多久了"，以及给 planner 判断是否该换方向）。
+func (s *ExplorationStore) IntentAgeMinutes() (map[int64]int, error) {
+	rows, err := s.db.Query(`SELECT id, LEAST(GREATEST(EXTRACT(EPOCH FROM (now() - created_at)) / 60, 0), 600)::int
+FROM exploration_nodes
+WHERE exploration_id=$1 AND kind='intent' AND state='open'`, s.expID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]int{}
+	for rows.Next() {
+		var id int64
+		var mins int
+		if err := rows.Scan(&id, &mins); err != nil {
+			return nil, err
+		}
+		out[id] = mins
+	}
+	return out, rows.Err()
 }
 
 // ClaimIntent atomically moves an open intent to running. Returns true if claimed.
@@ -372,6 +402,17 @@ WHERE id=$2 AND exploration_id=$3 AND kind='intent' AND state='open'`, owner, id
 }
 
 // Stats returns node counts grouped by kind (for dashboard).
+// CountActiveIntents counts intents that can still be worked on (open = waiting to
+// be claimed, running = in flight). The engine uses it to tell "still exploring"
+// apart from "spinning with nothing to do": a task with zero active intents whose
+// planner also stopped emitting new directions is stuck, not running.
+func (s *ExplorationStore) CountActiveIntents() (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT count(*) FROM exploration_nodes
+ WHERE exploration_id=$1 AND kind='intent' AND state IN ('open','running')`, s.expID).Scan(&n)
+	return n, err
+}
+
 func (s *ExplorationStore) Stats() (map[string]int, error) {
 	rows, err := s.db.Query(`SELECT kind, count(*) FROM exploration_nodes WHERE exploration_id=$1 GROUP BY kind`, s.expID)
 	if err != nil {

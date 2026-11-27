@@ -24,6 +24,9 @@ type Task struct {
 	DeadlineAt     *time.Time `json:"deadline_at,omitempty"`  // = first_run_at + timeout_seconds;nil=不限或未运行
 	// Egress 出口代理选择：''=跟随全局 | 'direct'=强制直连 | 'proxy'=走全局代理。任务运行时据此设 MITM 上游。
 	Egress string `json:"egress,omitempty"`
+	// StatusNote 记录引擎判定停机的原因（blocked 时非空）。目的只有一个：
+	// 让「它为什么停了」出现在任务列表里，而不是让用户对着不动的进度条猜。
+	StatusNote string `json:"status_note,omitempty"`
 }
 
 // IsTerminal reports whether a task status is a terminal (finished) state.
@@ -72,11 +75,11 @@ RETURNING id, status, paused, created_at`, name, description, goal, expID, llmPr
 	return t, tx.Commit()
 }
 
-const taskCols = `id, description, goal, exploration_id, status, paused, llm_profile_id, COALESCE(parent_ref,''), created_at, completed_at, COALESCE(timeout_seconds,0), first_run_at, deadline_at, COALESCE(name,''), COALESCE(egress,'')`
+const taskCols = `id, description, goal, exploration_id, status, paused, llm_profile_id, COALESCE(parent_ref,''), created_at, completed_at, COALESCE(timeout_seconds,0), first_run_at, deadline_at, COALESCE(name,''), COALESCE(egress,''), COALESCE(status_note,'')`
 
 func scanTask(sc interface{ Scan(...any) error }) (*Task, error) {
 	var t Task
-	if err := sc.Scan(&t.ID, &t.Description, &t.Goal, &t.ExplorationID, &t.Status, &t.Paused, &t.LLMProfileID, &t.ParentRef, &t.CreatedAt, &t.CompletedAt, &t.TimeoutSeconds, &t.FirstRunAt, &t.DeadlineAt, &t.Name, &t.Egress); err != nil {
+	if err := sc.Scan(&t.ID, &t.Description, &t.Goal, &t.ExplorationID, &t.Status, &t.Paused, &t.LLMProfileID, &t.ParentRef, &t.CreatedAt, &t.CompletedAt, &t.TimeoutSeconds, &t.FirstRunAt, &t.DeadlineAt, &t.Name, &t.Egress, &t.StatusNote); err != nil {
 		return nil, err
 	}
 	return &t, nil
@@ -176,9 +179,23 @@ UPDATE tasks
 // "继续运行"(re-run): clears the terminal finish time AND resets the run clock
 // (first_run_at/deadline_at) so a timeout task doesn't immediately re-timeout.
 // The exploration graph (findings/facts/assets) is untouched — the run continues.
+// SetStatusNote records why the task stopped. Cleared when the task leaves the
+// blocked state, so a stale reason never misleads the operator after a resume.
+func (d *DB) SetStatusNote(id int64, note string) error {
+	_, err := d.Exec(`UPDATE tasks SET status_note=$2 WHERE id=$1`, id, note)
+	return err
+}
+
+// StatusNote returns the stored stop reason (empty means none).
+func (d *DB) StatusNote(id int64) (string, error) {
+	var s string
+	err := d.QueryRow(`SELECT COALESCE(status_note,'') FROM tasks WHERE id=$1`, id).Scan(&s)
+	return s, err
+}
+
 func (d *DB) ReactivateTask(id int64) error {
 	_, err := d.Exec(`UPDATE tasks
-	   SET status='running', completed_at=NULL, first_run_at=NULL, deadline_at=NULL
+	   SET status='running', completed_at=NULL, first_run_at=NULL, deadline_at=NULL, status_note=''
 	 WHERE id=$1`, id)
 	return err
 }

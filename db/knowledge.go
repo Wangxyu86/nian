@@ -25,19 +25,42 @@ type KnowledgeDoc struct {
 	FileName  string    `json:"file_name,omitempty"`
 	Bytes     int64     `json:"bytes"`
 	Indexed   bool      `json:"indexed"`
-	Chunks    int       `json:"chunks"` // vector chunk count (computed, 0 if keyword-only)
+	Status    string    `json:"status"`            // draft | active | archived
+	PackID    *int64    `json:"pack_id,omitempty"` // 所属知识包；nil = 散装文档
+	Chunks    int       `json:"chunks"`            // vector chunk count (computed, 0 if keyword-only)
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// KnowledgePack 是一批知识的整体（如"HW2026 军火库 v3"），也是回滚的单位。
+//
+// 为什么按包而不是按篇：几百篇的规模上逐篇审核没法用，而运维真正要做的动作是
+// "这一批整体发布 / 整体撤回"——逐篇删除既不安全也不可审计。
+type KnowledgePack struct {
+	ID          int64      `json:"id"`
+	Name        string     `json:"name"`
+	Version     string     `json:"version"`
+	Description string     `json:"description"`
+	Status      string     `json:"status"` // draft | published | archived
+	CreatedBy   string     `json:"created_by"`
+	PublishedBy string     `json:"published_by"`
+	PublishedAt *time.Time `json:"published_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	Docs        int        `json:"docs"`    // 统计字段，列表视图算出来的
+	Drafts      int        `json:"drafts"`
+	Actives     int        `json:"actives"`
+}
+
 // KnowledgeConfig is the singleton OpenAI-compatible embedder config.
 type KnowledgeConfig struct {
-	Enabled bool   `json:"enabled"`
-	BaseURL string `json:"base_url"`
-	Model   string `json:"model"`
-	APIKey  string `json:"-"` // never serialized to the UI
-	HasKey  bool   `json:"has_key"`
-	Dim     int    `json:"dim"`
+	Enabled       bool   `json:"enabled"`
+	BaseURL       string `json:"base_url"`
+	Model         string `json:"model"`
+	APIKey        string `json:"-"` // never serialized to the UI
+	HasKey        bool   `json:"has_key"`
+	Dim           int    `json:"dim"`
+	RequireReview bool   `json:"require_review"`
 }
 
 // KnowledgeHit is one retrieved chunk (or doc, in keyword mode).
@@ -76,10 +99,10 @@ func (d *DB) KnowledgeVectorAvailable() bool { return d.GetBool("knowledge.vecto
 
 func (d *DB) GetKnowledgeConfig() (*KnowledgeConfig, error) {
 	var c KnowledgeConfig
-	err := d.QueryRow(`SELECT enabled, base_url, model, COALESCE(api_key,''), dim FROM knowledge_config WHERE id=1`).
-		Scan(&c.Enabled, &c.BaseURL, &c.Model, &c.APIKey, &c.Dim)
+	err := d.QueryRow(`SELECT enabled, base_url, model, COALESCE(api_key,''), dim, COALESCE(require_review,true) FROM knowledge_config WHERE id=1`).
+		Scan(&c.Enabled, &c.BaseURL, &c.Model, &c.APIKey, &c.Dim, &c.RequireReview)
 	if err == sql.ErrNoRows {
-		return &KnowledgeConfig{BaseURL: "https://open.bigmodel.cn/api/paas/v4", Model: "embedding-3", Dim: 1024}, nil
+		return &KnowledgeConfig{BaseURL: "https://open.bigmodel.cn/api/paas/v4", Model: "embedding-3", Dim: 1024, RequireReview: true}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -155,11 +178,37 @@ func (d *DB) AddKnowledgeDoc(doc *KnowledgeDoc) (int64, error) {
 	if bytes == 0 {
 		bytes = int64(len(doc.Content))
 	}
+	// 审核开关打开时新导入的文档落 draft：在人工放行之前，agent 检索不到它。
+	// 这是"知识即代码"的护栏——一段没被审过的文字一旦进了检索，就等于进了模型上下文。
+	status := doc.Status
+	if status == "" {
+		status = "active"
+		if cfg, cerr := d.GetKnowledgeConfig(); cerr == nil && cfg.RequireReview {
+			status = "draft"
+		}
+	}
 	var id int64
-	err := d.QueryRow(`INSERT INTO knowledge_docs (scope, task_id, category, title, content, source, file_name, bytes)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-		scope, tid, strings.TrimSpace(doc.Category), strings.TrimSpace(doc.Title), doc.Content, source, doc.FileName, bytes).Scan(&id)
+	err := d.QueryRow(`INSERT INTO knowledge_docs (scope, task_id, category, title, content, source, file_name, bytes, status, pack_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+		scope, tid, strings.TrimSpace(doc.Category), strings.TrimSpace(doc.Title), doc.Content, source, doc.FileName, bytes, status, doc.PackID).Scan(&id)
 	return id, err
+}
+
+// SetKnowledgeReview 开关审核流程。关掉后新导入的文档直接 active。
+func (d *DB) SetKnowledgeReview(require bool) error {
+	_, err := d.Exec(`UPDATE knowledge_config SET require_review=$1, updated_at=now() WHERE id=1`, require)
+	return err
+}
+
+// SetKnowledgeDocStatus 单篇审核：draft→active（放行）、active→archived（下线）。
+func (d *DB) SetKnowledgeDocStatus(id int64, status string) error {
+	switch status {
+	case "draft", "active", "archived":
+	default:
+		return errors.New("非法状态: " + status)
+	}
+	_, err := d.Exec(`UPDATE knowledge_docs SET status=$2, updated_at=now() WHERE id=$1`, id, status)
+	return err
 }
 
 func (d *DB) UpdateKnowledgeDoc(id int64, category, title, content string) error {
@@ -170,10 +219,11 @@ func (d *DB) UpdateKnowledgeDoc(id int64, category, title, content string) error
 
 func (d *DB) GetKnowledgeDoc(id int64) (*KnowledgeDoc, error) {
 	var doc KnowledgeDoc
-	var tid sql.NullInt64
-	err := d.QueryRow(`SELECT id, scope, task_id, category, title, content, source, file_name, bytes, indexed, created_at, updated_at
+	var tid, pid sql.NullInt64
+	err := d.QueryRow(`SELECT id, scope, task_id, category, title, content, source, file_name, bytes, indexed,
+			COALESCE(status,''), pack_id, created_at, updated_at
 		FROM knowledge_docs WHERE id=$1`, id).
-		Scan(&doc.ID, &doc.Scope, &tid, &doc.Category, &doc.Title, &doc.Content, &doc.Source, &doc.FileName, &doc.Bytes, &doc.Indexed, &doc.CreatedAt, &doc.UpdatedAt)
+		Scan(&doc.ID, &doc.Scope, &tid, &doc.Category, &doc.Title, &doc.Content, &doc.Source, &doc.FileName, &doc.Bytes, &doc.Indexed, &doc.Status, &pid, &doc.CreatedAt, &doc.UpdatedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -183,6 +233,10 @@ func (d *DB) GetKnowledgeDoc(id int64) (*KnowledgeDoc, error) {
 	if tid.Valid {
 		v := tid.Int64
 		doc.TaskID = &v
+	}
+	if pid.Valid {
+		p := pid.Int64
+		doc.PackID = &p
 	}
 	return &doc, nil
 }
@@ -203,7 +257,7 @@ func (d *DB) ListKnowledgeDocs(scope string, taskID int64) ([]*KnowledgeDoc, err
 		where = "WHERE scope='global' OR (scope='task' AND task_id=$1)"
 		args = append(args, taskID)
 	}
-	q := `SELECT id, scope, task_id, category, title, source, file_name, bytes, indexed, created_at, updated_at
+	q := `SELECT id, scope, task_id, category, title, source, file_name, bytes, indexed, status, pack_id, created_at, updated_at
 		FROM knowledge_docs ` + where + ` ORDER BY scope, category, created_at DESC`
 	rows, err := d.Query(q, args...)
 	if err != nil {
@@ -213,9 +267,12 @@ func (d *DB) ListKnowledgeDocs(scope string, taskID int64) ([]*KnowledgeDoc, err
 	out := []*KnowledgeDoc{}
 	for rows.Next() {
 		var doc KnowledgeDoc
-		var tid sql.NullInt64
-		if err := rows.Scan(&doc.ID, &doc.Scope, &tid, &doc.Category, &doc.Title, &doc.Source, &doc.FileName, &doc.Bytes, &doc.Indexed, &doc.CreatedAt, &doc.UpdatedAt); err != nil {
+		var tid, pid sql.NullInt64
+		if err := rows.Scan(&doc.ID, &doc.Scope, &tid, &doc.Category, &doc.Title, &doc.Source, &doc.FileName, &doc.Bytes, &doc.Indexed, &doc.Status, &pid, &doc.CreatedAt, &doc.UpdatedAt); err != nil {
 			return nil, err
+		}
+		if pid.Valid {
+			doc.PackID = &pid.Int64
 		}
 		if tid.Valid {
 			v := tid.Int64
@@ -347,7 +404,7 @@ func (d *DB) SearchKnowledgeVector(queryVec []float32, model string, taskID int6
 	q := `SELECT dc.id, dc.title, dc.category, dc.scope, kc.content,
 		1 - (kc.embedding <=> $1::vector) AS score
 		FROM knowledge_chunks kc JOIN knowledge_docs dc ON dc.id = kc.doc_id
-		WHERE kc.embed_model = $2 AND ` + scopeClause + `
+		WHERE kc.embed_model = $2 AND dc.status = 'active' AND ` + scopeClause + `
 		ORDER BY kc.embedding <=> $1::vector
 		LIMIT ` + strconv.Itoa(topK)
 	rows, err := d.Query(q, args...)
@@ -375,7 +432,7 @@ func (d *DB) SearchKnowledgeKeyword(query string, taskID int64, topK int) ([]Kno
 	q := `SELECT id, title, category, scope, LEFT(content, 1200) AS content,
 		(CASE WHEN title ILIKE $1 THEN 1.0 WHEN category ILIKE $1 THEN 0.8 ELSE 0.5 END) AS score
 		FROM knowledge_docs
-		WHERE (title ILIKE $1 OR content ILIKE $1 OR category ILIKE $1) AND ` + scopeClause + `
+		WHERE (title ILIKE $1 OR content ILIKE $1 OR category ILIKE $1) AND status='active' AND ` + scopeClause + `
 		ORDER BY score DESC, updated_at DESC
 		LIMIT ` + strconv.Itoa(topK)
 	rows, err := d.Query(q, args...)

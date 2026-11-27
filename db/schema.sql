@@ -116,6 +116,18 @@ CREATE INDEX IF NOT EXISTS idx_sv2_domain  ON company_scope(domain)   WHERE kind
 CREATE INDEX IF NOT EXISTS idx_sv2_net     ON company_scope USING GIST(net inet_ops) WHERE kind IN ('ip','cidr');
 CREATE INDEX IF NOT EXISTS idx_sv2_company ON company_scope(company_id);
 
+-- ---- RoE 强化：授权范围必须经人工确认才生效 -------------------------------
+-- 上游把内核级 scope 强制移除后，company_scope 只被 agent 自己写入、只用于资产
+-- 归因。这里补回"谁确认的、什么时候确认的"，并让新增行默认 pending：
+-- 只有 status='active' 的行才进入攻击准入判定。存量行按 legacy/active 处理，
+-- 以免升级后把正在跑的任务锁死。
+ALTER TABLE company_scope ADD COLUMN IF NOT EXISTS status       TEXT NOT NULL DEFAULT 'active';
+ALTER TABLE company_scope ADD COLUMN IF NOT EXISTS source       TEXT NOT NULL DEFAULT 'legacy';
+ALTER TABLE company_scope ADD COLUMN IF NOT EXISTS confirmed_by TEXT;
+ALTER TABLE company_scope ADD COLUMN IF NOT EXISTS confirmed_at TIMESTAMPTZ;
+ALTER TABLE company_scope DROP CONSTRAINT IF EXISTS ck_sv2_status;
+ALTER TABLE company_scope ADD  CONSTRAINT ck_sv2_status CHECK (status IN ('pending','active','revoked'));
+
 -- =====================================================================
 -- B. 推理探索层
 -- =====================================================================
@@ -274,6 +286,14 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS name TEXT NOT NULL DEFAULT '';  -- �
 -- 任务出口代理选择：''=跟随全局(配了全局代理就走) | 'direct'=强制直连 | 'proxy'=走全局代理。
 -- 任务运行/激活时据此设 MITM 上游(隐藏源 IP)。
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS egress TEXT NOT NULL DEFAULT '';
+-- blocked：引擎主动停机等待人工决策。与 paused 不同——paused 是用户按的，blocked 是
+-- 引擎发现「再跑下去也不会前进一步」时自己按的（例如 planner 判定全部方向已耗尽、
+-- 或模型因授权范围拒绝执行却没人知道）。必须能被用户看见并 resume。
+ALTER TABLE tasks DROP CONSTRAINT IF EXISTS tasks_status_check;
+ALTER TABLE tasks ADD CONSTRAINT tasks_status_check
+    CHECK (status IN ('created','running','paused','done','failed','timeout','blocked'));
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS status_note TEXT NOT NULL DEFAULT '';
+
 CREATE INDEX IF NOT EXISTS idx_tasks_alive  ON tasks(created_at DESC) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)          WHERE deleted_at IS NULL;
 DROP TRIGGER IF EXISTS trg_tasks_upd ON tasks;
@@ -295,6 +315,110 @@ CREATE TABLE IF NOT EXISTS task_project_docs (
 ALTER TABLE task_project_docs ADD COLUMN IF NOT EXISTS to_rag BOOLEAN NOT NULL DEFAULT false;  -- 存量库补列
 CREATE INDEX IF NOT EXISTS idx_task_project_docs_task  ON task_project_docs(task_id)  WHERE task_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_task_project_docs_draft ON task_project_docs(draft_id) WHERE draft_id <> '';
+
+-- ---- RoE 强化：范围扩展申请 + 工具调用级审计 -----------------------------
+-- agent 不再能直接改 company_scope 生效：它只能写 scope_requests，
+-- 人类在 UI 里批准后才落 company_scope（status='active'）。
+CREATE TABLE IF NOT EXISTS scope_requests (
+    id           BIGSERIAL PRIMARY KEY,
+    task_id      BIGINT REFERENCES tasks(id) ON DELETE CASCADE,
+    company_id   BIGINT REFERENCES companies(id) ON DELETE CASCADE,
+    kind         TEXT NOT NULL CHECK (kind IN ('domain','ip','cidr')),
+    value        TEXT NOT NULL,
+    raw          TEXT NOT NULL DEFAULT '',
+    reason       TEXT,
+    status       TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+    requested_by TEXT NOT NULL DEFAULT 'agent',
+    decided_by   TEXT,
+    decided_at   TIMESTAMPTZ,
+    note         TEXT,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_sr_status ON scope_requests(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_sr_task   ON scope_requests(task_id) WHERE task_id IS NOT NULL;
+
+-- 每一次被 scope 判定介入的工具调用都留痕，无论放行还是拒绝。
+-- 用途：事后复盘"这一枪为什么打了这个目标"，以及演习申诉时的证据链。
+CREATE TABLE IF NOT EXISTS scope_audit (
+    id         BIGSERIAL PRIMARY KEY,
+    task_id    BIGINT,
+    tool_name  TEXT NOT NULL,
+    targets    JSONB NOT NULL DEFAULT '[]',
+    decision   TEXT NOT NULL CHECK (decision IN ('allow','deny','ask')),
+    rule       TEXT,
+    reason     TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_sa_task_time ON scope_audit(task_id, created_at DESC);
+
+-- =====================================================================
+-- D2. 评分项状态机（HW 演练计分）
+--
+-- 把「评分标准」变成可判定的条目，而不是塞在 48KB 提示词里让模型自由发挥。
+-- 每条 item 对应评分表里的一个得分点（如"一般 Web 系统管理员权限 100 分"），
+-- agent 只能把 state 推到 claimed（声称取得），必须有人（复核 API / verifier）
+-- 才能推到 verified 计分。这样「完成了什么」不再由 planner 自己宣布。
+--
+-- cap 表示该分组的上限（评分表里的"上限 1000"这类表述）；0 = 不限。
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS score_items (
+    id          BIGSERIAL PRIMARY KEY,
+    task_id     BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    key         TEXT NOT NULL,
+    name        TEXT NOT NULL DEFAULT '',
+    group_name  TEXT NOT NULL DEFAULT '',
+    points      INTEGER NOT NULL DEFAULT 0,
+    cap         INTEGER NOT NULL DEFAULT 0,
+    requirement TEXT NOT NULL DEFAULT '',
+    target_hint TEXT NOT NULL DEFAULT '',
+    state       TEXT NOT NULL DEFAULT 'pending',
+    finding_id  BIGINT REFERENCES findings(id) ON DELETE SET NULL,
+    evidence    TEXT NOT NULL DEFAULT '',
+    note        TEXT NOT NULL DEFAULT '',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (task_id, key)
+);
+
+-- target_hint：限定这条得分点必须在哪个目标上取证（主机/IP/域名片段，可空）。
+-- 声称时用它挡住"拿 A 系统的后台截图去声称 B 系统的管理员权限"。
+ALTER TABLE score_items ADD COLUMN IF NOT EXISTS target_hint TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS idx_score_items_target ON score_items (task_id, target_hint);
+-- rubric_id：这条得分点来自哪份「评分标准集」（手工导入的为空）。换标准时据此判断
+-- 哪些条目是旧标准留下的、还没人动过的，可以安全清掉。
+ALTER TABLE score_items ADD COLUMN IF NOT EXISTS rubric_id BIGINT;
+CREATE INDEX IF NOT EXISTS idx_score_items_rubric ON score_items (task_id, rubric_id);
+CREATE INDEX IF NOT EXISTS idx_score_task ON score_items(task_id, id);
+ALTER TABLE score_items DROP CONSTRAINT IF EXISTS ck_score_state;
+ALTER TABLE score_items ADD CONSTRAINT ck_score_state
+    CHECK (state IN ('pending','claimed','verified','rejected'));
+
+-- =====================================================================
+-- D2. 评分标准集（「评分标准」分区，放在知识库里）
+-- =====================================================================
+-- 每年演练的评分标准都不一样，平台不内置任何标准：由用户上传当年原文 → 解析成
+-- 结构化条目 → 存成一份「评分标准集」。任务创建时选一份或多份（不选=不算分），
+-- 建任务/换标准时从标准集实例化进 score_items（任务内那份才是计分依据）。
+CREATE TABLE IF NOT EXISTS score_rubrics (
+    id          BIGSERIAL PRIMARY KEY,
+    name        TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    source      TEXT NOT NULL DEFAULT 'manual',   -- upload | manual
+    source_name TEXT NOT NULL DEFAULT '',         -- 上传时的原始文件名（便于追溯）
+    items       JSONB NOT NULL DEFAULT '[]'::jsonb,
+    created_by  TEXT NOT NULL DEFAULT '',
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_score_rubrics_created ON score_rubrics(created_at DESC);
+
+-- 任务 ↔ 评分标准集（多对多）：建任务时可选多份，跑起来之后也可以改。
+CREATE TABLE IF NOT EXISTS task_rubrics (
+    task_id    BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    rubric_id  BIGINT NOT NULL REFERENCES score_rubrics(id) ON DELETE CASCADE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    PRIMARY KEY (task_id, rubric_id)
+);
 
 -- =====================================================================
 -- E. Agents / 提示词模板 / 变量目录
@@ -778,6 +902,37 @@ DROP TRIGGER IF EXISTS trg_knowledge_docs_updated ON knowledge_docs;
 CREATE TRIGGER trg_knowledge_docs_updated BEFORE UPDATE ON knowledge_docs
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
+-- 知识包：把一批知识（如"HW2026 军火库 v3"）作为一个整体审核、发布、回滚。
+-- 为什么要包：单篇审核在几百篇的规模上没法用；而"整体发布 + 整批回滚"才是运维
+-- 真正做的动作——发布错了要能把这一包一次性撤回，而不是逐篇删除。
+CREATE TABLE IF NOT EXISTS knowledge_packs (
+    id           BIGSERIAL PRIMARY KEY,
+    name         TEXT NOT NULL,
+    version      TEXT NOT NULL DEFAULT '',
+    description  TEXT NOT NULL DEFAULT '',
+    status       TEXT NOT NULL DEFAULT 'draft',            -- draft | published | archived
+    created_by   TEXT NOT NULL DEFAULT '',
+    published_by TEXT NOT NULL DEFAULT '',
+    published_at TIMESTAMPTZ,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT ck_pack_status CHECK (status IN ('draft','published','archived'))
+);
+CREATE INDEX IF NOT EXISTS idx_knowledge_packs_status ON knowledge_packs(status);
+DROP TRIGGER IF EXISTS trg_knowledge_packs_updated ON knowledge_packs;
+CREATE TRIGGER trg_knowledge_packs_updated BEFORE UPDATE ON knowledge_packs
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
+
+-- 检索只认 status='active'。默认值是 active，保证升级前已有的知识立刻还能用；
+-- 只有"开着审核开关时新导入的文档"才落 draft，必须人工放行才会被 agent 检索到。
+ALTER TABLE knowledge_docs ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'active';
+ALTER TABLE knowledge_docs ADD COLUMN IF NOT EXISTS pack_id BIGINT REFERENCES knowledge_packs(id) ON DELETE SET NULL;
+ALTER TABLE knowledge_docs DROP CONSTRAINT IF EXISTS ck_knowledge_doc_status;
+ALTER TABLE knowledge_docs ADD CONSTRAINT ck_knowledge_doc_status
+    CHECK (status IN ('draft','active','archived'));
+CREATE INDEX IF NOT EXISTS idx_knowledge_docs_status ON knowledge_docs(status);
+CREATE INDEX IF NOT EXISTS idx_knowledge_docs_pack ON knowledge_docs(pack_id);
+
 -- 检索日志（可观测性 / 审计）
 CREATE TABLE IF NOT EXISTS knowledge_retrieval_logs (
     id         BIGSERIAL PRIMARY KEY,
@@ -805,3 +960,6 @@ CREATE TABLE IF NOT EXISTS knowledge_config (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 INSERT INTO knowledge_config (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+-- 审核开关：开启时新导入的文档落 draft，必须人工放行才可被检索。
+-- 默认开启，因为"知识被 agent 当作权威依据"这件事本身是供应链风险。
+ALTER TABLE knowledge_config ADD COLUMN IF NOT EXISTS require_review BOOLEAN NOT NULL DEFAULT true;
