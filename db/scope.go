@@ -90,11 +90,27 @@ func (d *DB) TaskScope(taskID int64) ([]ParsedScope, error) {
 	return d.Companies().ActiveScope(companyID.Int64)
 }
 
-// SetTaskScopeText 记录本任务显式声明的授权范围原文（一行一条，可为空）。
+// SetTaskScopeText 记录本任务显式声明的授权范围（一行一条，可为空）。
 // 与 tasks.company_id 并存：company_id 决定资产归属，scope_text 决定这个任务能打什么。
+//
+// 这里必须做规范化：ParseScopeLines 是按行切分的，而用户/前端常常是
+// "127.0.0.1, 172.18.0.2" 这样用逗号写在一行里。原样存进去会导致整行解析失败、
+// 任务的范围规则变成 0 条，于是连自己声明的目标都被拦（实测踩过这个坑）。
 func (d *DB) SetTaskScopeText(taskID int64, text string) error {
-	_, err := d.Exec(`UPDATE tasks SET scope_text = $2 WHERE id = $1`, taskID, strings.TrimSpace(text))
+	_, err := d.Exec(`UPDATE tasks SET scope_text = $2 WHERE id = $1`, taskID, NormalizeScopeText(text))
 	return err
+}
+
+// NormalizeScopeText 把逗号/分号/制表符/空白统一成换行，并去掉空行与首尾空白。
+func NormalizeScopeText(text string) string {
+	fields := strings.FieldsFunc(text, func(r rune) bool {
+		switch r {
+		case ',', '，', ';', '；', '\t', '\r', '\n', ' ', '、':
+			return true
+		}
+		return false
+	})
+	return strings.Join(fields, "\n")
 }
 
 // RequestScope 由 agent 提交一条范围扩展申请（pending，不生效）。
