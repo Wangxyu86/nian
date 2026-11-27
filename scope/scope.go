@@ -54,11 +54,42 @@ type Decision struct {
 type Checker struct {
 	enabled bool
 	rules   []Rule
+	// infra 是「本机自用的基础设施地址」——DNS 服务器、默认网关这类。
+	// agent 跑 dig/nslookup/route 时命令行里必然出现它们，那不是攻击目标，
+	// 拦下来只会让模型反复改写法、白烧 token（实测任务 39 就这样被拦了两次）。
+	infra map[string]bool
 }
 
 // New 用一组规则构造 Checker。规则为空 → 未启用（全部放行）。
 func New(rules []Rule) *Checker {
 	return &Checker{enabled: len(rules) > 0, rules: rules}
+}
+
+// SetInfraHosts 登记本机基础设施地址（DNS、网关）。这些地址永远放行，
+// 但规则命中优先——显式授权它们时仍会命中规则并留下审计。
+func (c *Checker) SetInfraHosts(hosts []string) {
+	if c == nil || len(hosts) == 0 {
+		return
+	}
+	m := make(map[string]bool, len(hosts))
+	for _, h := range hosts {
+		s := strings.ToLower(strings.TrimSpace(h))
+		if s == "" {
+			continue
+		}
+		m[s] = true
+	}
+	if len(m) > 0 {
+		c.infra = m
+	}
+}
+
+// isInfraHost 报告目标是否等于某个登记过的基础设施地址。
+func (c *Checker) isInfraHost(t Target) bool {
+	if c == nil || len(c.infra) == 0 {
+		return false
+	}
+	return c.infra[strings.ToLower(strings.TrimSpace(t.Value))]
 }
 
 // Enabled 报告是否启用了强制判定。
@@ -86,6 +117,11 @@ func (c *Checker) Check(t Target) Decision {
 	// 放行，但把原因写清楚，审计里能区分「打靶标」与「查资料」。
 	if IsInfrastructure(t) {
 		return Decision{Allow: true, Rule: "infra:" + t.Value}
+	}
+	// 本机自用的 DNS 服务器 / 默认网关同理：dig、nslookup、ip route 这些命令
+	// 必然出现它们，拦下来只会逼模型换写法，属于误伤。
+	if c.isInfraHost(t) {
+		return Decision{Allow: true, Rule: "localinfra:" + t.Value}
 	}
 	return Decision{Allow: false, Reason: "目标不在任务授权范围内: " + t.Value}
 }

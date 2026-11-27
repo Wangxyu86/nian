@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -67,8 +68,40 @@ func (c *scopeCache) get() *scope.Checker {
 		rules = append(rules, scope.Rule{Kind: kind, Net: ipnet, Raw: p.Raw})
 	}
 	c.cur = scope.New(rules)
+	c.cur.SetInfraHosts(localInfraHosts())
 	c.at = time.Now()
 	return c.cur
+}
+
+// localInfraHosts 读出本机自用的 DNS 服务器与默认网关。
+//
+// 为什么需要：agent 跑 dig / nslookup / ip route 时命令行里必然出现这些地址，
+// 它们不是攻击目标。实测任务 39 因为命令里带着 DNS 服务器 192.168.235.2 被拦了
+// 两次，模型反复换写法白烧 token。这类地址应当放行并记 localinfra 审计。
+func localInfraHosts() []string {
+	var out []string
+	if b, err := os.ReadFile("/etc/resolv.conf"); err == nil {
+		for _, line := range strings.Split(string(b), "\n") {
+			f := strings.Fields(line)
+			if len(f) >= 2 && strings.EqualFold(f[0], "nameserver") {
+				out = append(out, f[1])
+			}
+		}
+	}
+	if b, err := os.ReadFile("/proc/net/route"); err == nil {
+		lines := strings.Split(string(b), "\n")
+		for _, line := range lines[1:] {
+			f := strings.Fields(line)
+			// Iface Destination Gateway Flags ...
+			if len(f) >= 3 && f[1] == "00000000" {
+				if v, perr := strconv.ParseUint(f[2], 16, 32); perr == nil {
+					ip := net.IPv4(byte(v), byte(v>>8), byte(v>>16), byte(v>>24))
+					out = append(out, ip.String())
+				}
+			}
+		}
+	}
+	return out
 }
 
 // ---------- GET /api/scope/requests?status=pending ----------
