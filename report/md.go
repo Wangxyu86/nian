@@ -45,6 +45,18 @@ func BuildMarkdown(ctx context.Context, pg *db.DB, in *GenInput) (string, map[st
 			L("共", "共", "total"), crit+high+med+low))
 	b.WriteString("\n---\n\n")
 
+	// ── 评分结果（只有任务导入过评分标准时出现；只给汇总，不列细则）──
+	// 口径是"参考值"：由 agent 声称的得分点机械累加，不构成演练成绩。
+	if doc.Score.Items > 0 {
+		b.WriteString("## " + L("评分结果（仅供参考）", "評分結果（僅供參考）", "Score result (for reference only)") + "\n\n")
+		b.WriteString(fmt.Sprintf("- **%s**：%d\n", L("参考得分", "參考得分", "Reference score"), doc.Score.Total))
+		b.WriteString(fmt.Sprintf("- **%s**：%d\n\n", L("已声称得分点", "已聲稱得分點", "Claimed items"), doc.Score.Claimed+doc.Score.Verified))
+		b.WriteString("> " + L(
+			"得分依据本任务导入的评分标准统计，由 agent 声称的得分点累加而来，仅供内部参考，不构成演练成绩；评分细则与逐项判定不在报告中列出，最终以演练方判定为准。",
+			"得分依據本任務匯入的評分標準統計，由 agent 聲稱的得分點累加而來，僅供內部參考，不構成演練成績；評分細則與逐項判定不在報告中列出，最終以演練方判定為準。",
+			"Score is computed against the rubric uploaded for this task from items claimed by the agent; it is an internal reference, not a drill result. The rubric itself and per-item judgements are not reproduced here — the exercise authority's ruling is authoritative.") + "\n\n---\n\n")
+	}
+
 	s1 := L("漏洞描述", "漏洞描述", "Description")
 	s3 := L("所属模块", "所屬模組", "Module")
 	s4 := L("测试过程", "測試過程", "Testing Process")

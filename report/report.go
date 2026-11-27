@@ -19,6 +19,8 @@ type Input struct {
 	GeneratedAt time.Time
 	AssetCounts map[string]int
 	Findings    []*db.Node
+	// Score 是演练评分项（任务没导入评分项时为零值，整节不出现）。
+	Score scoreSection
 }
 
 type findingView struct {
@@ -66,6 +68,17 @@ func Markdown(in Input) string {
 		fmt.Fprintf(&b, "%s %d", t, in.AssetCounts[t])
 	}
 	b.WriteString("\n\n")
+
+	// score: 只有本任务导入过评分标准（评分项）时才出现，且只给汇总，
+	// 不列分组表与得分点明细 —— 评分细则属于用户上传的标准原文。
+	// 另外这一节只是"参考"：分数由 agent 声称的得分点机械累加得到，不构成演练成绩。
+	if in.Score.Items > 0 {
+		b.WriteString("## 评分结果（仅供参考）\n\n")
+		fmt.Fprintf(&b, "- **参考得分**：%d\n", in.Score.Total)
+		fmt.Fprintf(&b, "- **已声称得分点**：%d 条\n\n", in.Score.Claimed+in.Score.Verified)
+		b.WriteString("> 得分依据本任务导入的评分标准统计，由 agent 声称的得分点累加而来，仅供内部参考，不构成演练成绩；")
+		b.WriteString("评分细则与逐项判定不在报告中列出，最终以演练方判定为准。\n\n")
+	}
 
 	// findings
 	fmt.Fprintf(&b, "## 发现\n\n")

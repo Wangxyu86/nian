@@ -267,11 +267,23 @@ func (s *Server) buildReportInput(t *Task, q map[string][]string) *report.GenInp
 		AssetCounts:   counts,
 		SkillDir:      s.skillDir,
 		DataDir:       s.dataDir, // 用于客户报告脱敏内部 scratch 路径
+		TaskID:        taskIDOf(t), // 报告里带上演练评分项的得分情况（没导入评分项时该节不出现）
 	}
 }
 
-func defaultStrSrv(v, d string) string {
-	if strings.TrimSpace(v) == "" {
+// taskIDOf 把任务的字符串 ID 转成 int64（报告查评分项用；转不动就返回 0＝不统计）。
+func taskIDOf(t *Task) int64 {
+	if t == nil {
+		return 0
+	}
+	id, err := strconv.ParseInt(t.ID, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return id
+}
+
+func defaultStrSrv(v, d string) string {	if strings.TrimSpace(v) == "" {
 		return d
 	}
 	return v

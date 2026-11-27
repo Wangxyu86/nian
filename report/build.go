@@ -117,6 +117,7 @@ type GenInput struct {
 	AssetCounts   map[string]int
 	SkillDir      string // platform skill root; enables editable report-generation skill
 	DataDir       string // platform data dir; used to redact internal scratch paths from client reports
+	TaskID        int64  // 用于取演练评分项；0 表示不统计
 }
 
 // BuildDoc assembles the report JSON: skeleton defaults + AI-written narrative
@@ -147,6 +148,9 @@ func BuildDoc(ctx context.Context, pg *db.DB, in *GenInput) *reportDoc {
 		Methodology:      toNameDesc(sk.Methodology),
 		Tools:            toNameDesc(sk.Tools),
 		Standards:        sk.Standards,
+	}
+	if in.TaskID > 0 && pg != nil {
+		doc.Score = BuildScore(pg, in.TaskID)
 	}
 
 	// --- AI: report-level narrative only (背景/服务结果/整改结论；有兜底，永不空白) ---
@@ -674,3 +678,32 @@ func looksLikeCode(s string) bool {
 }
 
 var _ = sort.Strings
+
+// BuildScore 把任务的评分项汇总成报告中的一节。
+// 口径与页面一致：只算「已核实」的条目，且每个分组按该类上限截断——
+// 也就是说报告里的分数永远等于人工复核过的值，agent 自己声称的不进总分。
+func BuildScore(pg *db.DB, taskID int64) scoreSection {
+	sum, err := pg.ScoreSummaryFor(taskID)
+	if err != nil {
+		return scoreSection{}
+	}
+	sec := scoreSection{
+		Total:     sum.Total,
+		MaxPoints: sum.MaxPoints,
+		Items:     sum.Items,
+		Verified:  sum.Verified,
+		Claimed:   sum.Claimed,
+		Rejected:  sum.Rejected,
+	}
+	for _, g := range sum.Groups {
+		sec.Groups = append(sec.Groups, scoreRow{
+			Group:    g.Group,
+			Items:    g.Items,
+			Verified: g.Verified,
+			Points:   g.Points,
+			Cap:      g.Cap,
+		})
+	}
+	// 明细不填：报告只陈述"复核通过多少分"，逐项判定与证据文本留在任务页由人工核对。
+	return sec
+}

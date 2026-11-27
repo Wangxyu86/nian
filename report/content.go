@@ -16,6 +16,39 @@ type reportDoc struct {
 	VulnList         []vulnListRow     `json:"vuln_list"`
 	SystemsDetail    []systemDetail    `json:"systems_detail"`
 	OverallConcl     string            `json:"overall_conclusion"`
+	// Score 是演练评分项的得分情况。它不进 AI 叙述——分数是机械统计出来的，
+	// 由人复核后才生效，写进正文反而会让模型误以为可以自己打分。
+	Score scoreSection `json:"score,omitempty"`
+}
+
+// scoreSection mirrors the task's score items so the deliverable shows which
+// scored objectives were actually achieved (and which are still unverified).
+type scoreSection struct {
+	Total     int        `json:"total"`      // 已核实得分（按组上限截断后求和）
+	MaxPoints int        `json:"max_points"` // 理论满分（上限之和）
+	Items     int        `json:"items"`
+	Verified  int        `json:"verified"`
+	Claimed   int        `json:"claimed"`
+	Rejected  int        `json:"rejected"`
+	Groups    []scoreRow `json:"groups"`
+	Details   []scoreHit `json:"details"` // 已核实条目明细
+}
+
+type scoreRow struct {
+	Group    string `json:"group"`
+	Items    int    `json:"items"`
+	Verified int    `json:"verified"`
+	Points   int    `json:"points"`
+	Cap      int    `json:"cap"`
+}
+
+type scoreHit struct {
+	Key      string `json:"key"`
+	Name     string `json:"name"`
+	Group    string `json:"group"`
+	Points   int    `json:"points"`
+	Evidence string `json:"evidence,omitempty"`
+	Target   string `json:"target_hint,omitempty"`
 }
 
 type docMeta struct {

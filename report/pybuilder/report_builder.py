@@ -57,6 +57,9 @@ LABELS = {
         "hdr_remediation": ["序号", "修复对象", "整改结论", "备注"],
         "hdr_personnel": ["姓名", "角色", "联系方式"],
         "hdr_checklist": ["漏洞类型", "漏洞名称", "描述", "测试结果"],
+        "s_score": "评分结果（仅供参考）",
+        "score_total": "参考得分：{}", "score_pending": "已声称得分点：{} 条",
+        "score_note": "得分依据本任务导入的评分标准统计，由 agent 声称的得分点累加而来，仅供内部参考，不构成演练成绩；评分细则与逐项判定不在报告中列出，最终以演练方判定为准。",
         "hdr_tools": ["工具名称", "描述"],
         "hdr_vulnlist": ["漏洞等级", "漏洞名称", "描述", "修复情况"],
         "hdr_cvss": ["评分项", "取值", "说明"],
@@ -103,6 +106,9 @@ LABELS = {
         "hdr_remediation": ["序號", "修復對象", "整改結論", "備註"],
         "hdr_personnel": ["姓名", "角色", "聯絡方式"],
         "hdr_checklist": ["漏洞類型", "漏洞名稱", "描述", "測試結果"],
+        "s_score": "評分結果（僅供參考）",
+        "score_total": "參考得分：{}", "score_pending": "已聲稱得分點：{} 條",
+        "score_note": "得分依據本任務匯入的評分標準統計，由 agent 聲稱的得分點累加而來，僅供內部參考，不構成演練成績；評分細則與逐項判定不在報告中列出，最終以演練方判定為準。",
         "hdr_tools": ["工具名稱", "描述"],
         "hdr_vulnlist": ["漏洞等級", "漏洞名稱", "描述", "修復情況"],
         "hdr_cvss": ["評分項", "取值", "說明"],
@@ -149,6 +155,9 @@ LABELS = {
         "hdr_remediation": ["No.", "Remediation Item", "Conclusion", "Remark"],
         "hdr_personnel": ["Name", "Role", "Contact"],
         "hdr_checklist": ["Category", "Vulnerability", "Description", "Result"],
+        "s_score": "Score result (for reference only)",
+        "score_total": "Reference score: {}", "score_pending": "Claimed items: {}",
+        "score_note": "Score is computed against the rubric uploaded for this task from items claimed by the agent; it is an internal reference, not a drill result. The rubric itself and per-item judgements are not reproduced here — the exercise authority's ruling is authoritative.",
         "hdr_tools": ["Tool", "Description"],
         "hdr_vulnlist": ["Severity", "Vulnerability Name", "Description", "Status"],
         "hdr_cvss": ["Metric", "Value", "Description"],
@@ -678,6 +687,7 @@ def build_ch2(doc, data, meta):
     add_heading(doc, L(meta, "s23"), 2)
     add_caption(doc, L(meta, "tbl_checklist"))
     build_checklist(doc, data.get('checklist', []), meta)
+    build_score(doc, data, meta)
     # 2.4 测试工具 / 2.5 参考规范 已按交付规范精简，不再输出。
     add_page_break(doc)
 
@@ -700,6 +710,21 @@ def build_checklist(doc, checklist, meta):
         set_cell_text(t.rows[i].cells[2], item.get('desc', ''), size_pt=9, align=WD_ALIGN_PARAGRAPH.LEFT)
         set_cell_text(t.rows[i].cells[3], result_txt, size_pt=9, bold=True,
                       color=HIT_RED if hit else None, align=WD_ALIGN_PARAGRAPH.CENTER)
+
+
+def build_score(doc, data, meta):
+    """评分结果：只给两个数字和一句免责说明。
+    评分细则（分组表、逐项分值、取证要求）属于用户上传的标准原文，不写进交付件——
+    AI 判定与真人判定不是一回事。数字口径是"参考值"：agent 声称的得分点直接累加，
+    不做人工复核（用户明确要求评分板块只作参考）。"""
+    s = data.get('score') or {}
+    if not s.get('items'):
+        return
+    add_heading(doc, L(meta, "s_score"), 2)
+    add_body_text(doc, L(meta, "score_total").format(s.get('total', 0)))
+    claimed = int(s.get('claimed', 0) or 0) + int(s.get('verified', 0) or 0)
+    add_body_text(doc, L(meta, "score_pending").format(claimed))
+    add_body_text(doc, L(meta, "score_note"), size_pt=9)
 
 
 def build_ch3(doc, data, meta):
