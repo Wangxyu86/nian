@@ -36,6 +36,11 @@ type Engine struct {
 	m        *Manager
 	debounce time.Duration
 
+	// idleRecheck 是「空转一轮之后多久再自唤醒一次」的间隔。plannerLoop 是纯事件
+	// 驱动的，空转（规划完没有任何意图）意味着不会再有 worker 来唤醒它；不自唤醒
+	// 就会永远停在第一次空转，任务既不推进也不进 blocked。
+	idleRecheck time.Duration
+
 	bc *Broadcaster // live activity pub/sub (SSE)
 
 	mu      sync.RWMutex
@@ -168,7 +173,7 @@ func (e *Engine) LastActivity(taskID string) int64 {
 func (e *Engine) touch(taskID string) { e.lastAct.Store(taskID, time.Now().Unix()) }
 
 func NewEngine(m *Manager) *Engine {
-	return &Engine{m: m, debounce: 800 * time.Millisecond, bc: NewBroadcaster(),
+	return &Engine{m: m, debounce: 800 * time.Millisecond, idleRecheck: 20 * time.Second, bc: NewBroadcaster(),
 		execCancel: map[string]context.CancelFunc{}, execCtx: map[string]context.Context{},
 		workCancel: map[int64]context.CancelFunc{}, steerBox: map[int64][]string{}}
 }
@@ -467,6 +472,13 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 				if n, cerr := t.Store.CountActiveIntents(); cerr == nil && n == 0 {
 					if e.bumpIdle(t.ID) >= 2 {
 						e.markBlocked(t, e.blockedReason())
+					} else {
+						// 只空转了一轮：这个循环是纯事件驱动的（只认 t.notify），而空转
+						// 意味着没有任何 worker 会跑完写回、也就不会有人来唤醒它。若不
+						// 自己补一次唤醒，计数会永远停在 1，任务既不推进也不停下 ——
+						// 外部看到的就是「running 但十分钟一动不动」。这里安排一次延迟
+						// 自唤醒，让第二轮空转能到来，从而进 blocked 并把理由写出来。
+						time.AfterFunc(e.idleRecheck, func() { t.Notify() })
 					}
 				} else {
 					e.clearIdle(t.ID)

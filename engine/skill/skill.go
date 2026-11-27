@@ -95,7 +95,7 @@ const (
 	// maxSkillListingChars 是整份清单的预算，按"字符数"（rune）计，
 	// 不是字节数——中文技能描述一个汉字 3 字节，按字节算会让预算早三倍用光。
 	// 6000 字符约合 4000 token，够 60 个技能各带一句话描述。
-	maxSkillListingChars = 6000
+	maxSkillListingChars = 8000
 	// listingDescChars 是"清单里每条技能允许出现的描述长度"。
 	//
 	// 与完整描述分开的原因：清单每轮都进 system prompt，而 59 个技能 ×
