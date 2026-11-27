@@ -388,6 +388,8 @@ func (s *Server) buildPlannerWorker(prov llm.Provider, cfg agent.Config) (*agent
 	wk.SetProjectDocsResolver(s.taskProjectDocsBlock) // inject 项目资料(授权/范围/规则) into worker SYSTEM
 	wk.SetMemory(memory.NewStore(filepath.Join(s.m.dir, "memory")))
 	wk.SetWebSearch(s.webSearchFor("worker"))
+	wk.SetArsenalRoot(s.arsenalRoot()) // 字典/payload/CVE 笔记目录（存在才挂工具）
+	wk.SetSkillDir(s.skillDir)         // 意图点名技能时把正文注入 system（见 skillsForIntent）
 	pl := agent.NewPlanner(plProv, plCfg.Model, s.m.dir, tx, plCfg.CompactionWindow(), s.agentMaxTurns("planner"))
 	pl.SetKillWork(s.engine.KillWork)                 // planner kill_work → terminate a running work
 	pl.SetSteerWork(s.engine.SteerWork)               // planner steer_work → inject mid-run course-correction

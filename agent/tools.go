@@ -83,6 +83,11 @@ type ToolSet struct {
 	// links without view-time guessing). Input = the raw reproduction JSON; returns the
 	// same shape with each step's exchange_id filled where it matched. nil = skip.
 	resolveTraffic func(taskID int64, repro json.RawMessage) json.RawMessage
+	// arsenalRoot is the on-disk security-data directory (password/directory dicts,
+	// payload templates, CVE notes). Empty = the arsenal tool reports unavailable.
+	// It is deliberately NOT embedded in the binary: 40 MB of dictionaries belong on
+	// disk where the operator can also drop their own files in.
+	arsenalRoot string
 }
 
 // SetNotify wires the planner-wake callback (see ToolSet.notify). Set by callers
@@ -152,6 +157,10 @@ func (t *ToolSet) AddHintTool() actool.CoreTool            { return t.addHint() 
 
 // SetEnrich wires the async enrichment engine (DNS/HTTP auto-completion).
 func (t *ToolSet) SetEnrich(e EnrichTrigger) { t.enrich = e }
+
+// SetArsenal points the arsenal tool at an on-disk security-data directory
+// (dictionaries / payload templates / CVE notes). Empty disables the tool.
+func (t *ToolSet) SetArsenal(root string) { t.arsenalRoot = root }
 
 // SetOwnerNode sets the exploration node that writes anchor to (worker: its
 // intent node; planner/main: the begin root). Assets created/referenced while

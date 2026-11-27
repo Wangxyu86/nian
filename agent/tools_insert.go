@@ -540,6 +540,8 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		t.insertAssets(), t.addCompanyScope(), t.listAssets(), t.listCompanies(),
 		// knowledge base (global + this task); nil store guarded internally
 		t.searchKnowledge(), t.listKnowledgeCategories(),
+		// on-disk security data: dictionaries / payloads / CVE notes (read-only)
+		t.arsenal(),
 	}
 }
 

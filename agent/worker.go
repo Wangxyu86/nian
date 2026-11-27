@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"antifox/db"
@@ -13,6 +16,7 @@ import (
 	"antifox/engine/llm"
 	"antifox/engine/memory"
 	"antifox/engine/permission"
+	"antifox/engine/skill"
 	actool "antifox/engine/tool"
 	"antifox/engine/transcript"
 )
@@ -46,6 +50,16 @@ type Worker struct {
 	// proxyForTask 按任务给出带凭证的代理地址（RoE：代理据此判定该任务能访问谁）。
 	// nil 或返回空 = 沿用 proxyAddr（无凭证，代理层不判定）。
 	proxyForTask func(taskID int64) string
+	// arsenalRoot 是安全数据目录（字典 / payload / CVE 笔记）的根。
+	// 不 embed 进二进制：字典有 40MB 量级，操作员常要往里加自己收集的；
+	// 放磁盘上，加完立刻可用，不必重新编译。
+	arsenalRoot string
+	// skillDir 是技能库根目录。意图里点名了某个技能时，本 run 会直接把它
+	// 的正文注入 system —— 见 skillsForIntent。技能库有 90 个，指望模型每次
+	// 都主动调 Skill 工具并不现实（实测有过整轮 0 次调用），点名即注入更可靠。
+	skillDir  string
+	skillReg  *skill.Registry
+	skillOnce sync.Once
 	webSearch   WebSearchOpts     // web_search tool backend selection (off by default)
 	mem         *memory.Store     // cross-engagement tradecraft memory (G4)
 	tx          *transcript.Store // raw LLM conversation persistence (nil = off)
@@ -106,6 +120,24 @@ func (w *Worker) SetProxy(addr, caCert string) { w.proxyAddr, w.proxyCACert = ad
 // URL carries the task's proxy credential, which is what lets the proxy decide
 // "this stream belongs to task N, may it reach host H?". nil = use proxyAddr as-is.
 func (w *Worker) SetProxyForTask(fn func(taskID int64) string) { w.proxyForTask = fn }
+
+// SetArsenalRoot 指定安全数据目录（字典 / payload / CVE 笔记）。
+// 空串表示没有该目录 —— arsenal 工具将不出现在工具列表里，
+// 模型也就不会去调一个不存在的工具。
+func (w *Worker) SetArsenalRoot(root string) { w.arsenalRoot = root }
+
+// SetSkillDir 指定技能库根目录。首次使用时按需加载（只读 markdown，几十 KB 量级），
+// 之后进程内复用，避免每个意图都重新扫盘。
+func (w *Worker) SetSkillDir(dir string) {
+	w.skillDir = dir
+	// 启动期打一行，便于确认这条通路真的接上了：为空说明 server 侧没传对路径，
+	// 那么"意图点名技能就注入正文"永远不会发生。
+	if dir == "" {
+		slog.Warn("技能注入未启用：skillDir 为空，意图里点名技能也不会注入正文")
+	} else {
+		slog.Info("技能注入已启用", "dir", dir)
+	}
+}
 
 // SetWebSearch selects the web_search backend for this worker (off by default).
 func (w *Worker) SetWebSearch(o WebSearchOpts) { w.webSearch = o }
@@ -172,6 +204,11 @@ const workerDefaultTmpl = `你是一个授权渗透测试系统的"执行者"(wo
   - 碰到**具体漏洞类型**（sql-injection-exploitation、ssrf-exploitation、file-inclusion-exploitation、auth-bypass、command-injection-exploitation）——里面有可用的 payload 与绕过思路；
   - 要**判断容器/云环境能走多远**（container-escape、kubernetes-rbac-security、aws-security-assessment）。
   技能正文是一次性注入的指导，加载一次就够，不要反复加载同一个；它**不扩大你的职责边界**，仍然只做你领到的这一条意图。技能里给的是通用手法，具体目标要你自己验证——别把技能里的示例当成"已验证结论"写回图。
+- **arsenal：内置安全数据（字典 / payload / CVE 笔记）**。工具列表里如果有 arsenal，说明本机带了真实的字典库和组件笔记，**不要凭记忆手写字典或编造 payload**：
+  - 要**爆破/撞库/目录枚举**时，先用 arsenal 的 action=list 看 path=dict 下有哪些字典，再用 action=read、mode=head、lines=30 取样确认格式，然后拿里面的条目去打。**凭记忆写 admin/123456 那种一次性口令表是浪费时间**，真实字典命中率高得多；
+  - 打某个**具体组件/中间件**（Confluence、Fastjson、Nacos、Spring、Tomcat…）之前，先用 action=list 看 path=vuln 里有没有对应的 CVE 笔记；mode=search 配合 keyword 可以按组件名搜，里面有验证用 payload 和判断依据；
+  - 取样优先 head；random 只在你想看"这本字典大致长什么样"时用，**报告里的证据要用 head/tail 取到的可复现片段**，random 每次结果不同，不能当证据。
+
 
 只在授权范围内操作。完成本意图后用一句话总结你做了什么、写回了哪些事实。务实、克制、聚焦这一条意图。`
 
@@ -233,6 +270,9 @@ func (w *Worker) Execute(ctx context.Context, name string, taskID int64, as *db.
 	tsx := NewToolSet(ts, name)
 	tsx.SetTaskID(taskID)
 	tsx.SetTrafficResolver(w.trafficResolver)
+	if w.arsenalRoot != "" {
+		tsx.SetArsenal(w.arsenalRoot)
+	}
 	// 把 taskID 绑进 ctx：宿主工具（http_replay 等）据此做按任务的范围判定与审计。
 	ctx = WithTaskID(ctx, taskID)
 	if as != nil {
@@ -256,7 +296,8 @@ func (w *Worker) Execute(ctx context.Context, name string, taskID int64, as *db.
 	if w.projectDocs != nil {
 		project = w.projectDocs(taskID)
 	}
-	system, boundary := deferredSystem(workerSystem(w.proxyAddr, w.workDir)+project+overview+renderIntentTask(intent), def)
+	skills := w.skillsForIntent(intent)
+	system, boundary := deferredSystem(workerSystem(w.proxyAddr, w.workDir)+project+overview+skills+renderIntentTask(intent), def)
 	// 任务级 deadline(经 ctx 注入)夹逼本 run 的墙钟预算 + 决定收尾词(见 taskclock.go)。
 	tc := taskClockFrom(ctx)
 	maxDur, clamped := clampMaxDuration(tc.DeadlineUnix, w.runTimeout)
@@ -348,4 +389,100 @@ func (w *Worker) Execute(ctx context.Context, name string, taskID int64, as *db.
 	}
 	_, reason, err := captureRunSession(runCtx, s, input, emitWrap)
 	return reason, tsx.Writes(), err
+}
+
+// skillsForIntent 在意图文本里点名了某个技能时，把该技能的正文直接拼进 system。
+//
+// 为什么要这么兜底：技能库有 90 个，模型经常觉得"这我会，不用查"，于是整个
+// 意图跑完一次 Skill 工具都不调（实测任务 28 = 0 次）。planner 的提示词已经被
+// 教过"可以在 summary 里点名技能"，所以只要点名了就在这里注入正文，不赌模型的
+// 自觉性。只取前两个命中的技能，避免把 system 撑爆。
+// skillHints 是"意图文本 → 技能"的兜底映射，只在 planner 没点名技能时用。
+// 按顺序匹配，命中第一组就停（只注入一个，避免 token 膨胀）。
+var skillHints = []struct {
+	keys  []string
+	names []string
+}{
+	{[]string{"弱口令", "爆破", "口令", "密码", "凭据", "credential"}, []string{"credential-theft", "auth-bypass"}},
+	{[]string{"sql", "注入"}, []string{"sql-injection-exploitation"}},
+	{[]string{"xss", "跨站"}, []string{"xss-testing"}},
+	{[]string{"上传"}, []string{"file-upload-testing"}},
+	{[]string{"ssrf"}, []string{"ssrf-exploitation"}},
+	{[]string{"jwt", "令牌", "oauth", "越权"}, []string{"hunt-oauth-jwt", "idor-testing"}},
+	{[]string{"提权", "sudo", "root 权限"}, []string{"linux-privilege-escalation", "windows-privilege-escalation"}},
+	{[]string{"内网", "横向", "隧道", "跳板", "代理"}, []string{"internal-proxy-tunnel", "lateral-movement"}},
+	{[]string{"目录", "指纹", "子域", "资产", "侦察"}, []string{"web-recon"}},
+}
+
+// hintedSkills 按技能名在意图里出现与否走不通时的兜底：用动作词匹配一组最相关的技能。
+func (w *Worker) hintedSkills(hay string) []skill.Skill {
+	for _, h := range skillHints {
+		matched := false
+		for _, k := range h.keys {
+			if strings.Contains(hay, k) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		for _, name := range h.names {
+			if s, ok := w.skillReg.Get(name); ok {
+				return []skill.Skill{s}
+			}
+		}
+	}
+	return nil
+}
+
+func (w *Worker) skillsForIntent(intent *db.Node) string {
+	if w.skillDir == "" || intent == nil {
+		return ""
+	}
+	w.skillOnce.Do(func() {
+		if reg, err := skill.LoadDir(w.skillDir); err == nil {
+			w.skillReg = reg
+		}
+	})
+	if w.skillReg == nil {
+		return ""
+	}
+	hay := strings.ToLower(string(intent.Payload))
+	var picked []skill.Skill
+	for _, s := range w.skillReg.List() {
+		if s.Name == "" || !strings.Contains(hay, strings.ToLower(s.Name)) {
+			continue
+		}
+		picked = append(picked, s)
+		if len(picked) >= 2 {
+			break
+		}
+	}
+	if len(picked) == 0 {
+		// 兜底：planner 经常不照提示词在原意里点名技能（实测意图 415 全是
+		// 自己写的步骤，一个技能名都没有）。这时按意图文本里的动作词匹配，
+		// 只取一个最相关的 —— 注进去的正文比让模型凭空想打法更可靠，
+		// 但取多了会白烧 token，所以宁少不多。
+		picked = w.hintedSkills(hay)
+	}
+	if len(picked) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\n【本意图相关的技能（正文已注入，不必再调用 Skill 工具）】")
+	// transcript 只落 message、不落 system，所以注入是否真的发生，只能靠这行日志看。
+	names := make([]string, 0, len(picked))
+	for _, s := range picked {
+		names = append(names, s.Name)
+	}
+	slog.Info("技能正文已注入", "intent", intent.ID, "skills", strings.Join(names, ","))
+	for _, s := range picked {
+		body := s.Instructions
+		if rs := []rune(body); len(rs) > 6000 {
+			body = string(rs[:6000]) + "\n…（正文过长已截断；需要其余部分可再调用 Skill 工具取全文）"
+		}
+		b.WriteString("\n\n### " + s.Name + "\n" + body)
+	}
+	return b.String()
 }
