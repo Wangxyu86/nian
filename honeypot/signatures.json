@@ -1,0 +1,154 @@
+[
+  {
+    "id": "cowrie-title",
+    "name": "Cowrie",
+    "kind": "title",
+    "pattern": "cowrie",
+    "weight": 90,
+    "source": "Cowrie 默认 Web 界面/文档标题；开源 SSH/Telnet 蜜罐"
+  },
+  {
+    "id": "cowrie-banner",
+    "name": "Cowrie",
+    "kind": "banner",
+    "pattern": "SSH-2\\.0-OpenSSH_6\\.0p1 Debian-4\\+deb7u2",
+    "weight": 85,
+    "source": "Cowrie 默认伪装 banner（Debian 7 的旧 OpenSSH），现代主机极少使用"
+  },
+  {
+    "id": "cowrie-default-prompt",
+    "name": "Cowrie",
+    "kind": "banner",
+    "pattern": "root@svr04|root@ubuntu|nas01:~#",
+    "weight": 50,
+    "source": "Cowrie 默认伪 shell 提示符（常出现在抓到的会话回显里）"
+  },
+  {
+    "id": "opencanary-title",
+    "name": "OpenCanary",
+    "kind": "title",
+    "pattern": "opencanary",
+    "weight": 90,
+    "source": "OpenCanary 默认 HTTP 模块页面标题"
+  },
+  {
+    "id": "opencanary-body",
+    "name": "OpenCanary",
+    "kind": "banner",
+    "pattern": "opencanary|thinkst canary",
+    "weight": 80,
+    "source": "Thinkst OpenCanary 默认页面特征串"
+  },
+  {
+    "id": "kippo-title",
+    "name": "Kippo",
+    "kind": "title",
+    "pattern": "kippo",
+    "weight": 90,
+    "source": "Kippo（Cowrie 前身）默认特征"
+  },
+  {
+    "id": "glastopf-title",
+    "name": "Glastopf",
+    "kind": "title",
+    "pattern": "glastopf",
+    "weight": 90,
+    "source": "Glastopf Web 蜜罐默认标题"
+  },
+  {
+    "id": "glastopf-header",
+    "name": "Glastopf",
+    "kind": "header",
+    "pattern": "x-glastopf|glastopf",
+    "weight": 70,
+    "source": "Glastopf 默认响应头"
+  },
+  {
+    "id": "hfish-title",
+    "name": "HFish",
+    "kind": "title",
+    "pattern": "hfish|hfish蜜罐|海鱼",
+    "weight": 90,
+    "source": "HFish 蜜罐集群默认管理页标题（国内 HW 场景最常见）"
+  },
+  {
+    "id": "hfish-path",
+    "name": "HFish",
+    "kind": "url",
+    "pattern": "/hfish|/HFish",
+    "weight": 60,
+    "source": "HFish 默认管理路径"
+  },
+  {
+    "id": "dionaea-title",
+    "name": "Dionaea",
+    "kind": "title",
+    "pattern": "dionaea",
+    "weight": 90,
+    "source": "Dionaea 默认特征"
+  },
+  {
+    "id": "dionaea-server",
+    "name": "Dionaea",
+    "kind": "server",
+    "pattern": "dionaea",
+    "weight": 80,
+    "source": "Dionaea 默认 Server 头"
+  },
+  {
+    "id": "elasticpot-title",
+    "name": "ElasticPot",
+    "kind": "title",
+    "pattern": "elasticpot|you know, for search",
+    "weight": 55,
+    "source": "ElasticPot（Elasticsearch 蜜罐）默认页；注意 \"you know, for search\" 是 ES 官方标语，权重压低避免误报"
+  },
+  {
+    "id": "honeytrap-server",
+    "name": "Honeytrap",
+    "kind": "server",
+    "pattern": "honeytrap",
+    "weight": 85,
+    "source": "Honeytrap 默认 Server 头"
+  },
+  {
+    "id": "snare-title",
+    "name": "SNARE/TANNER",
+    "kind": "title",
+    "pattern": "snare|tanner",
+    "weight": 75,
+    "source": "SNARE/TANNER Web 蜜罐默认特征"
+  },
+  {
+    "id": "common-honeypot-tech",
+    "name": "HoneypotFramework",
+    "kind": "technology",
+    "pattern": "cowrie|opencanary|glastopf|dionaea|hfish",
+    "weight": 70,
+    "source": "技术栈指纹里直接出现蜜罐框架名"
+  },
+  {
+    "id": "honeyd-title",
+    "name": "Honeyd",
+    "kind": "title",
+    "pattern": "honeyd",
+    "weight": 85,
+    "source": "Honeyd 低交互蜜罐默认特征"
+  },
+  {
+    "id": "tpot-title",
+    "name": "T-Pot",
+    "kind": "title",
+    "pattern": "t-?pot\\b",
+    "weight": 80,
+    "source": "T-Pot 多蜜罐平台默认管理页（国内攻防演练常用）"
+  },
+  {
+    "id": "generic-honeypot-title",
+    "name": "GenericHoneypot",
+    "kind": "title",
+    "pattern": "honeypot|蜜罐|honey\\s*pot",
+    "weight": 55,
+    "source": "页面标题里直接写蜜罐/honeypot 字样；也可能是技术文章，故压低权重"
+  }
+]

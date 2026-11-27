@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"antifox/engine/agentcore"
+	"antifox/engine/harness"
 	"antifox/engine/llm"
 	"antifox/engine/permission"
 	actool "antifox/engine/tool"
@@ -26,7 +27,19 @@ type MainAgent struct {
 	proxyCACert string            // recording proxy's CA cert path (HTTPS verify)
 	webSearch   WebSearchOpts     // web_search tool backend selection (off by default)
 	workDir     string            // shared work dir (surfaced in prompt as artifact-output target)
+
+	// hooksFor, if set, returns the per-task hook registry (that task's Guard) so
+	// main-agent tool calls — notably WebFetch — pass the same RoE scope gate and
+	// intercept rules as workers. nil = no hooks.
+	hooksFor func(taskID int64) harness.HookRunner
+
+	// proxyForTask, if set, returns the task's credentialed proxy URL (RoE), so the
+	// proxy layer can tell whose traffic this is. nil = use proxyAddr uncredentialed.
+	proxyForTask func(taskID int64) string
 }
+
+// SetHooksFor wires the per-task hook source (the task's Guard). nil = no hooks.
+func (m *MainAgent) SetHooksFor(fn func(taskID int64) harness.HookRunner) { m.hooksFor = fn }
 
 func NewMainAgent(prov llm.Provider, model, workDir string, tx *transcript.Store, window, maxTurns int) *MainAgent {
 	return &MainAgent{prov: prov, model: model, workDir: workDir, tx: tx, window: window, maxTurns: maxTurns}
@@ -35,6 +48,9 @@ func NewMainAgent(prov llm.Provider, model, workDir string, tx *transcript.Store
 // SetProxy points the main agent's WebFetch at the recording proxy plus the CA
 // cert it trusts to verify HTTPS through it (empty addr = direct).
 func (m *MainAgent) SetProxy(addr, caCert string) { m.proxyAddr, m.proxyCACert = addr, caCert }
+
+// SetProxyForTask installs the per-task proxy URL resolver (RoE). nil = use proxyAddr.
+func (m *MainAgent) SetProxyForTask(fn func(taskID int64) string) { m.proxyForTask = fn }
 
 // SetWebSearch selects the web_search backend for the main agent (off by default).
 func (m *MainAgent) SetWebSearch(o WebSearchOpts) { m.webSearch = o }
@@ -78,6 +94,13 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, as *db.AssetStore, t
 	tools, def, cleanup := AugmentTools(ctx, "mainagent", base)
 	defer cleanup()
 	system, boundary := deferredSystem(mainAgentSystem(goal), def)
+	// 带任务凭证的代理地址（RoE）：主 agent 的 WebFetch 同样要被代理层识别归属。
+	proxy := m.proxyAddr
+	if m.proxyForTask != nil {
+		if u := m.proxyForTask(taskID); u != "" {
+			proxy = u
+		}
+	}
 	opts := agentcore.Options{
 		Provider:        m.prov,
 		SystemPrompt:    system,
@@ -87,7 +110,7 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, as *db.AssetStore, t
 		UnlockSet:       def.Unlock,
 		PermissionMode:  permission.ModeBypass,
 		EnableWebFetch:  true, // 走记录代理留痕；载入代理 CA 验证 MITM 重签的 HTTPS 证书
-		WebFetchProxy:   m.proxyAddr,
+		WebFetchProxy:   proxy,
 		WebFetchCACert:  m.proxyCACert,
 		// 联网搜索(可选)。ddgs 无需 key；brave-free 需 BraveKey；tavily 需 TavilyKey。
 		// WebSearchProxy 是独立出口代理(http/https/socks5)，与记录流量的 MITM 代理无关；空则直连。
@@ -96,12 +119,16 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, as *db.AssetStore, t
 		BraveSearchAPIKey:  m.webSearch.BraveKey,
 		TavilySearchAPIKey: m.webSearch.TavilyKey,
 		WebSearchProxy:     m.webSearch.Proxy,
-		BashEnv:           proxyEnv(m.proxyAddr, m.proxyCACert), // Bash 子命令默认走代理+信任 CA
+		BashEnv:           proxyEnv(proxy, m.proxyCACert), // Bash 子命令默认走代理+信任 CA
 		MaxTurns:          m.maxTurns,                           // 0 = unlimited (configurable in agent management)
 		Compaction:        compactionConfig(m.window),           // long chats stay within the window
 		Todos:             actool.NewTodoStore(),                // 会话级临时待办（TodoWrite），纯规划用，退出即丢
 		// 命中预算(步数)→ SDK 跑收尾:向用户输出一句进展总结。Prompt 与收尾轮数可后台编辑(默认 5 轮)。
 		Settlement: wrapupSettlement("mainagent", nil),
+	}
+	// RoE：主 agent 虽不给执行类工具，但有 WebFetch —— 同样过该任务的 Guard。
+	if m.hooksFor != nil {
+		opts.Hooks = m.hooksFor(taskID)
 	}
 	if m.tx != nil { // persist raw human↔AI conversation; one accumulating file per task
 		opts.Transcript = m.tx

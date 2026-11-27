@@ -43,6 +43,9 @@ type Worker struct {
 	workDir     string
 	proxyAddr   string
 	proxyCACert string            // recording proxy's CA cert path (for WebFetch HTTPS verify)
+	// proxyForTask 按任务给出带凭证的代理地址（RoE：代理据此判定该任务能访问谁）。
+	// nil 或返回空 = 沿用 proxyAddr（无凭证，代理层不判定）。
+	proxyForTask func(taskID int64) string
 	webSearch   WebSearchOpts     // web_search tool backend selection (off by default)
 	mem         *memory.Store     // cross-engagement tradecraft memory (G4)
 	tx          *transcript.Store // raw LLM conversation persistence (nil = off)
@@ -98,6 +101,11 @@ func NewWorker(prov llm.Provider, model, workDir string, tx *transcript.Store, w
 // traffic through, plus the CA cert path WebFetch trusts to verify HTTPS through
 // that MITM proxy. Empty addr disables the hint.
 func (w *Worker) SetProxy(addr, caCert string) { w.proxyAddr, w.proxyCACert = addr, caCert }
+
+// SetProxyForTask installs the per-task proxy URL resolver (RoE). The returned
+// URL carries the task's proxy credential, which is what lets the proxy decide
+// "this stream belongs to task N, may it reach host H?". nil = use proxyAddr as-is.
+func (w *Worker) SetProxyForTask(fn func(taskID int64) string) { w.proxyForTask = fn }
 
 // SetWebSearch selects the web_search backend for this worker (off by default).
 func (w *Worker) SetWebSearch(o WebSearchOpts) { w.webSearch = o }
@@ -219,6 +227,8 @@ func (w *Worker) Execute(ctx context.Context, name string, taskID int64, as *db.
 	tsx := NewToolSet(ts, name)
 	tsx.SetTaskID(taskID)
 	tsx.SetTrafficResolver(w.trafficResolver)
+	// 把 taskID 绑进 ctx：宿主工具（http_replay 等）据此做按任务的范围判定与审计。
+	ctx = WithTaskID(ctx, taskID)
 	if as != nil {
 		tsx.SetAssetStore(as, as.Companies())
 	}
@@ -248,6 +258,14 @@ func (w *Worker) Execute(ctx context.Context, name string, taskID int64, as *db.
 	if tc.DeadlineUnix > 0 {
 		settle = wrapupSettlementForTask("worker", []string{"Bash"}, clamped)
 	}
+	// 带任务凭证的代理地址（RoE）：让代理层知道这条流量属于哪个任务，才能按该
+	// 任务的授权范围拒绝。system prompt 里仍然只说基址（凭证不该被模型复述出来）。
+	proxy := w.proxyAddr
+	if w.proxyForTask != nil {
+		if u := w.proxyForTask(taskID); u != "" {
+			proxy = u
+		}
+	}
 	opts := agentcore.Options{
 		Provider:        w.prov,
 		SystemPrompt:    system,
@@ -259,7 +277,7 @@ func (w *Worker) Execute(ctx context.Context, name string, taskID int64, as *db.
 		// WebFetch 走记录代理，其 HTTP 与 curl 一样被留痕；载入代理 CA 让经 MITM
 		// 重签的 HTTPS 证书能【正常校验通过】（而非关掉校验）。proxy 空则直连。
 		EnableWebFetch: true,
-		WebFetchProxy:  w.proxyAddr,
+		WebFetchProxy:  proxy,
 		WebFetchCACert: w.proxyCACert,
 		// 联网搜索(可选)。ddgs 无需 key；brave-free 需 BraveKey；tavily 需 TavilyKey。
 		// WebSearchProxy 是独立的出口代理(http/https/socks5)，与记录流量的 MITM 代理无关；空则直连。
@@ -269,7 +287,7 @@ func (w *Worker) Execute(ctx context.Context, name string, taskID int64, as *db.
 		TavilySearchAPIKey: w.webSearch.TavilyKey,
 		WebSearchProxy:     w.webSearch.Proxy,
 		// Bash 子命令的 HTTP 默认走记录代理 + 信任其 CA（工具无需 -x/-k）。
-		BashEnv:    proxyEnv(w.proxyAddr, w.proxyCACert),
+		BashEnv:    proxyEnv(proxy, w.proxyCACert),
 		WorkingDir: w.workDir,
 		MaxTurns:   w.maxTurns, // 0 = unlimited (configurable in agent management)
 		// 墙钟预算,轮边界判,不打断半路;0 = 不限。有任务级 deadline 时夹逼到 min(自身预算,

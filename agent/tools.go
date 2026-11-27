@@ -11,6 +11,7 @@ import (
 	actool "antifox/engine/tool"
 	"antifox/db"
 	"antifox/knowledge"
+	"antifox/verify"
 )
 
 // compactIntents distills intents to {id, summary, state, asset_ids, parents,
@@ -294,7 +295,20 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 			}
 		}
 		fr, _ := t.ts.Frontier(100)
-		out["open_intents"] = compactIntents(fr, parentsOf, yieldsOf)
+		openIntents := compactIntents(fr, parentsOf, yieldsOf)
+		// 排队时长：调度层会给等得久的意图加"有效优先级"，这里把它显式暴露给
+		// planner —— 否则规划者看不到"这个方向已经排了 40 分钟没人管"，只会在
+		// 同一类高优先级方向上反复加码。
+		if ages, aerr := t.ts.IntentAgeMinutes(); aerr == nil {
+			for _, m := range openIntents {
+				if id, ok := m["id"].(int64); ok {
+					if a, ok2 := ages[id]; ok2 {
+						m["age_minutes"] = a
+					}
+				}
+			}
+		}
+		out["open_intents"] = openIntents
 		all, _ := t.ts.ListByKind(db.KindIntent, 300)
 		var running, recentDone []*db.Node
 		for _, n := range all {
@@ -557,6 +571,11 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			if goal == 0 || ev == 0 {
 				return actool.Errorf("goal_id 和 evidence_id 必填"), nil
 			}
+			// 独立复核：这条证据是否真的够证明该目标。详见 verify 包——它只做
+			// 确定性检查（空证据、证据复用、权限类目标缺 finding 等），不评质量。
+			if v := verify.Prove(t.ts, goal, ev, a.Reason); !v.OK {
+				return actool.Errorf("完成判定未通过独立复核：" + v.Reason), nil
+			}
 			_ = t.ts.Link(ev, db.RelProves, goal)
 			_ = t.ts.SetNodeState(goal, "met")
 			// 每标记一个目标 met，就检查本任务是否【所有目标】都已 met；若是，自动判定
@@ -585,6 +604,11 @@ func (t *ToolSet) goalMet() actool.CoreTool {
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct{ Reason string }
 			_ = json.Unmarshal(in, &a)
+			// 独立复核：整体完成必须有证据支撑（每个目标都被 prove_goal 证明过）。
+			// 拦住「一个目标没证明就地收官」——上游最常见的假完成形态。
+			if v := verify.GoalMet(t.ts); !v.OK {
+				return actool.Errorf("整体完成被独立复核驳回：" + v.Reason), nil
+			}
 			t.GoalMet = true
 			t.Reason = a.Reason
 			return actool.Text("acknowledged: goal marked met"), nil
@@ -602,6 +626,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			"intent_id": idp("产生本发现的意图 id（任务上下文必填；会话上下文可不填）"),
 			"asset_ids": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "受影响资产 id（可选，0/1/多个）：参数/端点/站点等。一个漏洞影响多处可全填，纯观察可不填。"},
 			"evidence":  str("证据/PoC 文本"),
+			"score_key": str("命中的评分项 key（可选）。只有当这次发现确实取得了某个演练评分点（例如拿下管理员权限、突破隔离内网、拿到数据库账号）时才填，填写后该评分项直接计入参考得分（分数只作参考，不构成演练成绩）。key 见任务资料里的评分项清单。"),
 			"reproduction": map[string]any{
 				"type":        "object",
 				"description": "【强烈建议填】结构化复现过程——供人工从零复现与交付报告用。每步 request 写成【标准 HTTP 请求报文】(不是 curl/命令)、response 写【状态行+关键 body】(不用...省略关键内容)，全部逐字取自你本次真实执行过的请求/响应，绝不改写或编造；你刚打完最清楚每一步。",
@@ -621,6 +646,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
 				VulnClass, Severity, Summary, Evidence string
+				ScoreKey                               string            `json:"score_key"`
 				IntentID                               json.RawMessage   `json:"intent_id"`
 				AssetIDs                               []json.RawMessage `json:"asset_ids"`
 				Reproduction                           json.RawMessage   `json:"reproduction"`
@@ -646,6 +672,7 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 				}
 			}
 			var id int64
+			var findingID int64 // findings.id（自增），与 node id 不是一回事
 			if t.ts != nil {
 				var err error
 				id, err = t.ts.AddNode(db.KindFinding, payload, 9, "confirmed", t.worker, anchors)
@@ -655,17 +682,78 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 				if intent := pid(a.IntentID); intent > 0 {
 					_ = t.ts.Link(intent, db.RelYields, id) // chain: intent -> finding
 				}
-				_, _ = t.ts.AddStandaloneFinding(t.taskID, id, a.VulnClass, a.Severity, a.Summary, a.Evidence, t.worker, anchors)
+				fid, _ := t.ts.AddStandaloneFinding(t.taskID, id, a.VulnClass, a.Severity, a.Summary, a.Evidence, t.worker, anchors)
 				if len(repro) > 2 { // 就地记录的结构化复现过程(agent 测完即填,请求逐字真实)
 					_ = t.ts.SetFindingReproduction(id, repro)
+				}
+				// score_items.finding_id 的外键指向 findings(id)，那是自增主键，
+				// 不是 exploration_nodes 的 id —— 传错会被 FK 直接打回。
+				if fid > 0 {
+					findingID = fid
 				}
 			} else {
 				// conversation context: no exploration store available, cannot record finding
 				return actool.Errorf("report_finding 需要任务上下文（exploration store 未初始化）"), nil
 			}
 			t.writes.Findings++
-			return actool.Text(fmt.Sprintf("finding recorded: %d", id)), nil
+			// 评分项：agent 声称取得某个得分点即计入"参考得分"（用户要求评分只作参考、
+			// 不做人工复核）。但证据仍然过校验：必须是真的 finding，配了 target_hint 的
+			// 条目还要求证据来自那台机器 —— 所以模型依旧不能凭空报分。
+			claimNote := ""
+			if sk := strings.TrimSpace(a.ScoreKey); sk != "" && t.taskID > 0 && t.ts != nil && findingID > 0 {
+				// 证据来自哪些资产：评分项配了 target_hint 时用它做归属校验，
+				// 挡住"拿 A 系统的后台去声称 B 系统的管理员权限"。
+				targetDesc := t.ts.DB().DescribeAssets(anchors)
+				if ok, err := t.ts.DB().ClaimScoreItem(t.taskID, sk, findingID, a.Evidence, targetDesc); err != nil {
+					claimNote = fmt.Sprintf("\n评分项 %s 登记失败：%v", sk, err)
+				} else if ok {
+					claimNote = fmt.Sprintf("\n评分项 %s 已计入参考得分（分数只作参考，不构成演练成绩）", sk)
+				} else {
+					claimNote = fmt.Sprintf("\n评分项 %s 未登记：key 不存在，或该条目已登记过", sk)
+				}
+			} else if t.taskID > 0 && t.ts != nil && findingID > 0 {
+				// 没带 score_key：主动找出可能对得上的评分项提醒它补登记。
+				// 实测模型经常只写 finding 就收工（任务 11 的 8090 弱口令就是这样），
+				// 事后让人工去几十条评分项里翻，正是最该被自动化掉的那部分。
+				claimNote = t.suggestScoreKeys(a.Summary, a.Evidence, anchors)
+			}
+			return actool.Text(fmt.Sprintf("finding recorded: %d%s", id, claimNote)), nil
 		})
+}
+
+// suggestScoreKeys 在模型只写了 finding、没带 score_key 时，按 target_hint 与
+// 证据文本的对应关系找出"很可能就是这个得分点"的条目，提醒它补一次登记。
+// 只做提示、不替模型做决定：是否为这条发现声称得分点，仍由模型自己判断。
+func (t *ToolSet) suggestScoreKeys(summary, evidence string, anchors []int64) string {
+	if t.ts == nil || t.taskID <= 0 {
+		return ""
+	}
+	items, err := t.ts.DB().ListScoreItems(t.taskID)
+	if err != nil || len(items) == 0 {
+		return ""
+	}
+	desc := t.ts.DB().DescribeAssets(anchors)
+	hay := strings.ToLower(summary + " " + evidence + " " + desc)
+	var hits []string
+	for _, it := range items {
+		if it.State != db.ScorePending {
+			continue
+		}
+		hint := strings.ToLower(strings.TrimSpace(it.TargetHint))
+		if hint == "" || !strings.Contains(hay, hint) {
+			continue
+		}
+		hits = append(hits, fmt.Sprintf("%s（%s，%d 分，须在 %s 上取证）", it.Key, it.Name, it.Points, it.TargetHint))
+	}
+	if len(hits) == 0 {
+		return ""
+	}
+	if len(hits) > 3 {
+		hits = hits[:3]
+	}
+	return "\n提示：这条发现可能对应评分项 —— " + strings.Join(hits, "；") +
+		"。如果性质相符，用同样的证据再调一次 report_finding 并带上 score_key 登记（登记后即计入参考得分）；" +
+		"如果与发现内容不符（例如只是同一目标上的另一个漏洞），忽略本提示即可。"
 }
 
 // recordFact writes a general exploration RESULT/conclusion (not a vuln, not a
@@ -1122,6 +1210,10 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		t.addFinding(),
 		// list_companies：查看企业列表 + scope + 资产数（拿 company_id / 理解归属范围）。
 		t.listCompanies(),
+		// list_assets：规划时按需查资产（提示词里明确要求"只有需要某一片的细节时才按需调
+		// list_assets"，但此前工具集里根本没有这个工具，模型调用只会拿到 unknown tool，
+		// 白烧一轮 token 还拿不到资产 id，导致意图的 asset_ids 经常为空）。
+		t.listAssets(),
 		// 知识库：规划时检索评分规则/目标/通用方法论以校准探索意图。
 		t.searchKnowledge(), t.listKnowledgeCategories(),
 	}

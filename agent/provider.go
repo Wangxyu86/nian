@@ -47,6 +47,19 @@ type Config struct {
 	// 会话 session id(从请求 ctx 读，见 transcript.WithSessionID)。供按 session 做提示缓存/
 	// 粘性路由的网关(如 opencode zen)。空=不发送。
 	SessionHeaderKey string
+	// Retry 是「重试与退避」页里跟着端点走的三层（建连 / 空响应 / 断流）的可配参数。
+	// 零值 = 各层用内置默认，行为与写死常量时代一致。
+	Retry RetryConfig
+}
+
+// RetryConfig mirrors the per-request retry layers of db.LLMRetryPolicy.
+// Attempts 语义与 llm.Config 一致：0=默认，负=关闭，>0=用该值；
+// Interval 为 0 时沿用该层的指数退避阶梯。
+type RetryConfig struct {
+	ConnectAttempts int
+	ConnectInterval time.Duration
+	EmptyAttempts   int
+	EmptyInterval   time.Duration
 }
 
 // compaction window resolution bounds (in K tokens). Below the floor the
@@ -182,6 +195,11 @@ func (c Config) NewProvider() (llm.Provider, error) {
 		Model:   c.Model,
 		Proxy:   c.Proxy,
 	}
+	// 三层可配重试（0=默认，负=关闭）。间隔为 0 时 llm 包沿用指数退避。
+	lc.MaxRetries = c.Retry.ConnectAttempts
+	lc.RetryInterval = c.Retry.ConnectInterval
+	lc.EmptyRetries = c.Retry.EmptyAttempts
+	lc.EmptyInterval = c.Retry.EmptyInterval
 	// Derive the provider thinking params from the single UI selector:
 	//   "" → omit both (provider default); "off" → disable; else → enable + effort.
 	switch c.ReasoningEffort {

@@ -134,6 +134,11 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 						sum = "（达运行预算上限，已收尾写回事实；本次无文字总结，终态: " + string(ev.Terminal.Reason) + "）"
 					default:
 						sum = "（无总结，终态: " + string(ev.Terminal.Reason) + "）"
+						// 把底层错误原文带上：模型报错时若只留「终态: model_error」，
+						// 事后完全无法判断是限流、超时、还是响应被截断。
+						if ev.Terminal.Err != nil {
+							sum = "（终态: " + string(ev.Terminal.Reason) + "）错误：" + firstLine(ev.Terminal.Err.Error(), 600)
+						}
 					}
 				}
 				u := ev.Terminal.Usage // cumulative token usage for this session

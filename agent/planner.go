@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"antifox/engine/agentcore"
+	"antifox/engine/harness"
 	"antifox/engine/llm"
 	"antifox/engine/permission"
 	actool "antifox/engine/tool"
@@ -30,6 +31,7 @@ type Planner struct {
 	steerWork   func(intentID int64, msg string) error // engine callback to steer a running work mid-run (nil = off)
 	proxyAddr   string                                 // recording proxy for WebFetch (empty = direct)
 	proxyCACert string                                 // recording proxy's CA cert path (HTTPS verify)
+	proxyForTask func(taskID int64) string             // per-task credentialed proxy URL (RoE)
 	webSearch   WebSearchOpts                          // web_search tool backend selection (off by default)
 	workDir     string                                 // shared work dir (surfaced in prompt as artifact-output target)
 
@@ -43,7 +45,16 @@ type Planner struct {
 	// projectDocs, if set, returns a formatted 「项目资料」 block for a task (its
 	// uploaded authorization/scope/scoring docs) to inject into SYSTEM. "" = none.
 	projectDocs func(taskID int64) string
+
+	// hooksFor, if set, returns the per-task hook registry (that task's Guard) so
+	// planner tool calls — notably WebFetch — pass the same RoE scope gate and
+	// intercept rules as workers. Planner has no Bash, but it does have WebFetch,
+	// which was a real scope bypass while unguarded. nil = no hooks.
+	hooksFor func(taskID int64) harness.HookRunner
 }
+
+// SetHooksFor wires the per-task hook source (the task's Guard). nil = no hooks.
+func (p *Planner) SetHooksFor(fn func(taskID int64) harness.HookRunner) { p.hooksFor = fn }
 
 // SetProjectDocsResolver wires the per-task project-docs → SYSTEM-block callback
 // (host-provided; queries task_project_docs). nil = no project-doc injection.
@@ -58,6 +69,9 @@ func NewPlanner(prov llm.Provider, model, workDir string, tx *transcript.Store, 
 // SetProxy points the planner's WebFetch at the recording proxy plus the CA cert
 // it trusts to verify HTTPS through it (empty addr = direct).
 func (p *Planner) SetProxy(addr, caCert string) { p.proxyAddr, p.proxyCACert = addr, caCert }
+
+// SetProxyForTask installs the per-task proxy URL resolver (RoE). nil = use proxyAddr.
+func (p *Planner) SetProxyForTask(fn func(taskID int64) string) { p.proxyForTask = fn }
 
 // SetWebSearch selects the web_search backend for the planner (off by default).
 func (p *Planner) SetWebSearch(o WebSearchOpts) { p.webSearch = o }
@@ -144,6 +158,7 @@ const plannerDefaultTmpl = `你是一个授权渗透测试系统的"规划者"�
 决策流程（每次唤醒）：
 1. **完整态势已直接附在本提示下方（就是 graph_overview 的返回，无需再调它）**：task（**原始任务标题+目标**，即根节点）、资产计数、goals 及其状态、open/running/recent_done 意图、sites_without_endpoints、findings（**确认漏洞**数）、facts（**探索事实/结论**数，与漏洞是两类）、recent_facts（最近事实的 {id, summary, confidence?}，含"端口关闭/不可注入"等**否定结论**——据此别再为已探明的死路生成意图；但 confidence=inferred 的否定结论只是【推断】、证据弱，别当铁案，若该方向对目标很关键值得派一条复核意图）。**这里的探索节点（goals/意图/facts/findings）都只含本任务的**（绝不会有别的任务的目标）；**资产图则全局共享**（多任务同一份，资产计数是全局在范围内的数据，非本任务独有）。需要更深的细节时才按需调：list_facts 列全部事实、list_findings 列全部漏洞、**node_detail(id)** 取某条的完整证据/详情（列表/recent_facts 只给摘要）。
    - open_intents / running_intents / recent_done_intents——"哪些方向已经有意图在覆盖/已尝试"。每个意图还带 **parents（上游：它派生自哪些事实/意图）和 yields（下游：它产生了哪些事实/发现）**——这就是探索图的**血缘关系**，据此理解"哪些事实来自哪个方向、能否综合成新方向"。recent_facts 里每个事实带 **from_intent**（由哪个意图产生）。
+   - open 意图还带 **age_minutes（已排队分钟数）**：调度层会给等得久的方向加"有效优先级"（每 10 分钟 +1，上限 +12），所以排队过久说明它一直被更高分方向挤。**若某方向 age_minutes ≥ 30 还一个都没被领取**，说明它当前分不到 worker，你要么降它优先级、要么直接放弃这条方向腾出空间，别让它一直挂着占名额。
    - sites_without_endpoints / findings——"哪些方向【可能】需要探索"。
    - 只有需要某一片的细节时，才**按需**调 list_assets（pull 模式：可用 q 关键字搜索，可叠加 type/company_id/task_id 过滤，分页 limit/offset；或用 id/ids 直接取）、asset_neighbors、list_findings。资产图全局共享，别默认拉全量。资产中可能包含非本次任务涉及到的资产，所以需要主要出现非本次任务相关的资产时忽略这些资产。
 2. 判目标（核心职责）：graph_overview 的 goals 字段已含目标与状态；对已被某发现/事实证明的未达成目标，调 prove_goal(goal_id,evidence_id,reason) 标记 met。**当你用 prove_goal 标记的这一个恰好是最后一个未完成目标时，系统会自动判定整个任务完成、无需你再调 goal_met**——收官应由逐个 prove_goal 驱动。
@@ -223,6 +238,13 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	if tc.DeadlineUnix > 0 {
 		settle = wrapupSettlementForTask("planner", nil, clamped)
 	}
+	// 带任务凭证的代理地址（RoE）：planner 的 WebFetch 也要能被代理层识别归属。
+	proxy := p.proxyAddr
+	if p.proxyForTask != nil {
+		if u := p.proxyForTask(taskID); u != "" {
+			proxy = u
+		}
+	}
 	opts := agentcore.Options{
 		Provider:        p.prov,
 		SystemPrompt:    system,
@@ -232,7 +254,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		UnlockSet:       def.Unlock,
 		PermissionMode:  permission.ModeBypass,
 		EnableWebFetch:  true, // 走记录代理留痕；载入代理 CA 验证 MITM 重签的 HTTPS 证书
-		WebFetchProxy:   p.proxyAddr,
+		WebFetchProxy:   proxy,
 		WebFetchCACert:  p.proxyCACert,
 		// 联网搜索(可选)。ddgs 无需 key；brave-free 需 BraveKey；tavily 需 TavilyKey。
 		// WebSearchProxy 是独立出口代理(http/https/socks5)，与记录流量的 MITM 代理无关；空则直连。
@@ -241,7 +263,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		BraveSearchAPIKey:  p.webSearch.BraveKey,
 		TavilySearchAPIKey: p.webSearch.TavilyKey,
 		WebSearchProxy:     p.webSearch.Proxy,
-		BashEnv:           proxyEnv(p.proxyAddr, p.proxyCACert), // Bash 子命令默认走代理+信任 CA
+		BashEnv:           proxyEnv(proxy, p.proxyCACert), // Bash 子命令默认走代理+信任 CA
 		MaxTurns:          p.maxTurns,                           // 0 = unlimited (configurable in agent management)
 		MaxDuration:       maxDur,                               // 0=不限;有 deadline 时=距 deadline 剩余
 		Compaction:        compactionConfig(p.window),
@@ -251,6 +273,11 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		// 能证的 prove_goal、串行链记 TodoWrite),而非停止规划——planner 之后仍会被反复唤醒。
 		// clamped(被任务 deadline 夹逼)时改用 PromptByReason(见 wrapupSettlementForTask)。
 		Settlement: settle,
+	}
+	// RoE：planner 的 WebFetch 等工具调用同样过该任务的 Guard（scope 判定 + 拦截规则）。
+	// 此前 planner/mainagent 完全没有挂 hooks，是比 worker 更宽的旁路。
+	if p.hooksFor != nil {
+		opts.Hooks = p.hooksFor(taskID)
 	}
 	if p.tx != nil { // persist raw LLM conversation; one accumulating file per task's planner
 		opts.Transcript = p.tx
