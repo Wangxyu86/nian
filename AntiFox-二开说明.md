@@ -1,4 +1,7 @@
-# AntiFox 二开版
+# 念（Nian）· AntiFox 二开版
+
+> 平台名叫「念」。代码目录、二进制名、内部键（`antifox_token` / `antifox-lang`、cookie 名）仍沿用 antifox ——
+> 改名只动品牌层，不动安装路径与已登录用户的会话。
 
 > AI 自主渗透测试平台。本仓库基于 [AntiFox](https://github.com/AntiFox-AI/antifox) v2.1.0 源码二次开发，
 > 重点不在"多几个攻击工具"，而在三件事：**打不偏、说得清、算得准**。
@@ -267,6 +270,23 @@ bash: cd: /opt/antifox/data/transcripts: Permission denied
 写文件、记事实、`prove_goal` 全部正常，任务照常 `done`——降权不影响干活。
 
 **这一层的局限，说清楚**：`data/` 是 1777，agent 能 `ls` 看到有几百个任务目录名（但每个都进不去，不暴露内容）；系统用户会随任务累积，需要运维定期清理（删用户可能影响正在跑的任务，所以没做自动清理）。
+
+### 3.11 平台名与标识
+
+平台叫「念」。
+
+- **字**：「念」既是念头，也是「一念之间」——agent 做判断的那个瞬间。
+- **缺口环**：授权范围有边界，而且随时可以被停下。右上那道缺口就是「停」。
+- **右上亮点**：那「一」念；也是 agent 在探索图上点亮的节点。
+
+文件：`web/public/logo.svg`（128×128）与 `web/public/favicon.svg`（32×32，环更细、缺口更大，保证 16px 标签栏不糊成实心圆）。
+
+**改的是品牌层，不动内部标识**：
+
+- 改：页面标题、侧边栏与登录页的 Logo、报告模板抬头、mock 数据里的样例 prompt、启动日志（`念 dev backend listening on :8787`）
+- 不改：安装路径 `/opt/antifox/`、二进制名、`antifox_token` / `antifox-lang` 两个 localStorage 键、cookie 名 —— 改了就踢掉所有已登录用户的会话，而换名字不该有这个代价
+
+**顺手修的一个坑**：`web/src/config/app-config.ts` 原来就是坏的——`copyright` 里的 `©` 被写成「漏」、`meta.title` 是一整句 GBK 乱码（`AntiFox 鈥?鑷富娓娓楅€忔祴璇曟帶鍒跺彴`），是早前某次 `Set-Content` 按 GBK 回写留下的残留。这次重写整文件一并修掉。
 
 ## 四、快速开始
 
