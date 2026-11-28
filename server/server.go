@@ -212,6 +212,10 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string) *Serv
 			}
 			return a.TaskTimeoutWrapupMaxTurns, true
 		}
+		// 给「磁盘上有、但 builtinSkillVisibility 没列」的技能补默认可见记录。
+		// 必须跑在 wireAgentAugment 之前：后者按 agent_skill_visibility 装配工具集，
+		// 没有记录行的技能在那里等于不存在。这也是「技能页看得见却勾不上」的根因。
+		s.seedNewSkillVisibility(m.pg)
 		wireAgentAugment(m.pg, s.skillDir, s.hostTools) // 可见 skills/MCP + 流量/编排 host 工具装配进 agent 工具集
 		domainReg := buildDomainReg(m.Assets())
 		wireTools(m.pg, domainReg)                      // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
@@ -402,6 +406,7 @@ func (s *Server) buildPlannerWorker(prov llm.Provider, cfg agent.Config) (*agent
 	wk.SetWebSearch(s.webSearchFor("worker"))
 	wk.SetArsenalRoot(s.arsenalRoot()) // 字典/payload/CVE 笔记目录（存在才挂工具）
 	wk.SetSkillDir(s.skillDir)         // 意图点名技能时把正文注入 system（见 skillsForIntent）
+	wk.SetSkillAllow(s.workerSkillAllow()) // 技能页勾掉的技能不再注入正文（nil = 不限制）
 	pl := agent.NewPlanner(plProv, plCfg.Model, s.m.dir, tx, plCfg.CompactionWindow(), s.agentMaxTurns("planner"))
 	pl.SetKillWork(s.engine.KillWork)                 // planner kill_work → terminate a running work
 	pl.SetSteerWork(s.engine.SteerWork)               // planner steer_work → inject mid-run course-correction

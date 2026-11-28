@@ -16,6 +16,53 @@ import (
 	"antifox/traffic"
 )
 
+// seedNewSkillVisibility 扫描技能目录，把「磁盘上有、但 builtinSkillVisibility 没列」的
+// 技能补一条默认可见记录（绑 worker / auto / pentest）。
+//
+// 为什么需要这一步：技能列表是启动时实时读目录的，而「谁看得见」存在
+// agent_skill_visibility 表里。新导入的技能如果没进那张表，技能页照样显示它
+// （列表读目录），但每个 agent 的勾选框都没有对应的行可勾 —— 表现就是「勾不上」，
+// agent 侧也不会把它当可用技能。实测 185 个技能里有 164 个落在这种情况。
+//
+// 失败只打日志、不阻断启动：技能不可见是功能缺失，不该让平台起不来。
+func (s *Server) seedNewSkillVisibility(pg *db.DB) {
+	skills, err := skill.LoadDir(s.skillDir)
+	if err != nil {
+		log.Printf("[skill] 扫描技能目录失败，跳过可见性补录: %v", err)
+		return
+	}
+	names := make([]string, 0, len(skills.List()))
+	for _, sk := range skills.List() {
+		names = append(names, sk.Name)
+	}
+	if err := pg.SeedSkillVisibilityForNewSkills(names); err != nil {
+		log.Printf("[skill] 补技能可见性失败: %v", err)
+		return
+	}
+	log.Printf("[skill] 技能可见性已对齐：目录 %d 个", len(names))
+}
+
+// workerSkillAllow 读「worker」这个内置 agent 被勾选的技能集合（技能目录名）。
+//
+// 返回 nil 表示不限制 —— agent 不存在、或查询出错时一律退回旧行为。这里刻意
+// 不把错误当「全部禁用」：配置读不到就把技能全关掉，会让 agent 突然变笨，
+// 而且现象很难归因（清单还在、正文却再也不注入）。
+func (s *Server) workerSkillAllow() map[string]bool {
+	a, err := s.m.pg.GetAgentByKey("worker")
+	if err != nil || a == nil {
+		return nil
+	}
+	names, err := s.m.pg.AgentSkillNames(a.ID)
+	if err != nil {
+		return nil
+	}
+	allow := make(map[string]bool, len(names))
+	for _, n := range names {
+		allow[n] = true
+	}
+	return allow
+}
+
 // wireAgentAugment connects the PG agent_visibility table into the agent runtime:
 // an agent's visible skills are loaded from the filesystem and packed into one
 // Skill meta-tool; its visible stdio MCP servers are spawned and expanded to

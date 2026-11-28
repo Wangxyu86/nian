@@ -61,6 +61,11 @@ type Worker struct {
 	skillDir  string
 	skillReg  *skill.Registry
 	skillOnce sync.Once
+	// skillAllow 限定「这个 worker 能用哪些技能」，key 是技能目录名。
+	// nil = 不限制（兼容没有可见性配置的部署）；非 nil 时，未列出的技能
+	// 既不会被注入正文，也不会被 hintedSkills 兜底选中。
+	// 由 server 装配时按 agent_skill_visibility 表填，用户勾掉的技能在这里被挡掉。
+	skillAllow map[string]bool
 	webSearch   WebSearchOpts     // web_search tool backend selection (off by default)
 	mem         *memory.Store     // cross-engagement tradecraft memory (G4)
 	tx          *transcript.Store // raw LLM conversation persistence (nil = off)
@@ -545,6 +550,17 @@ var skillHints = []struct {
 	{[]string{"目录", "指纹", "子域", "资产", "侦察"}, []string{"web-recon"}},
 }
 
+// SetSkillAllow 设定本 worker 可用的技能集合（key 是技能目录名）。传 nil 表示不限制。
+func (w *Worker) SetSkillAllow(allow map[string]bool) { w.skillAllow = allow }
+
+// allowed 判断某个技能对本次运行是否可用。nil 集合视为全部可用。
+func (w *Worker) allowed(name string) bool {
+	if w.skillAllow == nil {
+		return true
+	}
+	return w.skillAllow[name]
+}
+
 // hintedSkills 按技能名在意图里出现与否走不通时的兜底：用动作词匹配一组最相关的技能。
 func (w *Worker) hintedSkills(hay string) []skill.Skill {
 	for _, h := range skillHints {
@@ -559,7 +575,7 @@ func (w *Worker) hintedSkills(hay string) []skill.Skill {
 			continue
 		}
 		for _, name := range h.names {
-			if s, ok := w.skillReg.Get(name); ok {
+			if s, ok := w.skillReg.Get(name); ok && w.allowed(s.Name) {
 				return []skill.Skill{s}
 			}
 		}
@@ -582,7 +598,7 @@ func (w *Worker) skillsForIntent(intent *db.Node) string {
 	hay := strings.ToLower(string(intent.Payload))
 	var picked []skill.Skill
 	for _, s := range w.skillReg.List() {
-		if s.Name == "" || !strings.Contains(hay, strings.ToLower(s.Name)) {
+		if s.Name == "" || !w.allowed(s.Name) || !strings.Contains(hay, strings.ToLower(s.Name)) {
 			continue
 		}
 		picked = append(picked, s)

@@ -323,6 +323,32 @@ ON CONFLICT (agent_id, skill_name) DO NOTHING`, key, skillName); err != nil {
 	return nil
 }
 
+// defaultSkillAgentKeys 是「未在 builtinSkillVisibility 里显式声明」的技能默认绑定的 agent。
+// 与内置技能保持一致（worker / auto / pentest），用户可以在「系统 → 技能」页逐个关掉。
+var defaultSkillAgentKeys = []string{"worker", "auto", "pentest"}
+
+// SeedSkillVisibilityForNewSkills 给「磁盘上有、但 builtinSkillVisibility 没列」的技能补一条
+// 默认可见记录。没有这一步，后来导入的技能在 agent 眼里根本不存在：技能页看得见，
+// 却勾不上 —— 因为 agent_skill_visibility 里没有任何一行 (agent, skill) 可供勾选。
+//
+// ON CONFLICT DO NOTHING：用户关掉的技能不会在重启后被复活（与内置技能同策略）。
+func (d *DB) SeedSkillVisibilityForNewSkills(names []string) error {
+	for _, name := range names {
+		if _, ok := builtinSkillVisibility[name]; ok {
+			continue // 显式声明过的，默认绑定由 seedBuiltinSkillVisibility 负责
+		}
+		for _, key := range defaultSkillAgentKeys {
+			if _, err := d.Exec(`
+INSERT INTO agent_skill_visibility(agent_id, skill_name, enabled)
+SELECT id, $2, true FROM agents WHERE key=$1
+ON CONFLICT (agent_id, skill_name) DO NOTHING`, key, name); err != nil {
+				return fmt.Errorf("skill %s → agent %s: %w", name, key, err)
+			}
+		}
+	}
+	return nil
+}
+
 // builtinMCPVisibility maps a shipped MCP server name → the built-in agent keys
 // that should see it by default. browser/filesystem/github are useful for pentest
 // agents (worker/auto/pentest); planner/mainagent stay clean.
