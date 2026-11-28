@@ -95,7 +95,12 @@ const (
 	// maxSkillListingChars 是整份清单的预算，按"字符数"（rune）计，
 	// 不是字节数——中文技能描述一个汉字 3 字节，按字节算会让预算早三倍用光。
 	// 6000 字符约合 4000 token，够 60 个技能各带一句话描述。
-	maxSkillListingChars = 8000
+	// 8000 时只能容纳约 85 条技能描述（实测：149 条技能全带描述需要
+	// 13401 字符）。技能涨到 149 条后，顺序累加会让「横向移动」「云与容器」
+	// 「综合与方法论」三组整体降级成只有名字——而横向正是 HW 场景的核心。
+	// 提到 14000 可让 149 条全部带描述；再涨就用下面的按组轮转兜底，
+	// 保证不会出现「某几组永远看不到描述」。
+	maxSkillListingChars = 14000
 	// listingDescChars 是"清单里每条技能允许出现的描述长度"。
 	//
 	// 与完整描述分开的原因：清单每轮都进 system prompt，而 59 个技能 ×
@@ -287,40 +292,65 @@ func (r *Registry) listing() string {
 		g := skillGroup(s.Name)
 		byGroup[g] = append(byGroup[g], s)
 	}
-	var b strings.Builder
+
+	// 哪些技能能带描述，按分组轮转决定：每组轮流取一条加描述，预算用完为止。
+	//
+	// 之所以不是顺序累加：149 条技能按「侦察→Web→提权→横向→云→综合」分组
+	// 排序，顺序累加会把预算全部用在前面几组，横向移动和云容器整体降级成
+	// 只有名字。而清单里的描述是模型挑技能的唯一依据——没有描述的技能等于
+	// 藏起来了。轮转保证每组都能分到描述，代价是每组的条目数变少。
+	withDesc := make(map[string]bool, len(r.List()))
+	cursor := make(map[string]int, len(skillGroups))
 	used := 0
-	namesOnly := false
+	for used < maxSkillListingChars {
+		progressed := false
+		for _, g := range skillGroups {
+			items := byGroup[g]
+			i := cursor[g]
+			if i >= len(items) || used >= maxSkillListingChars {
+				continue
+			}
+			s := items[i]
+			cursor[g] = i + 1
+			progressed = true
+			desc := clipDesc(skillDesc(s), listingDescChars)
+			cost := runeLen("\n- ") + runeLen(s.Name) + 2 + runeLen(desc)
+			if used+cost > maxSkillListingChars {
+				continue
+			}
+			withDesc[g+"\x00"+s.Name] = true
+			used += cost
+		}
+		if !progressed {
+			break
+		}
+	}
+
+	var b strings.Builder
 	for _, g := range skillGroups {
 		items := byGroup[g]
 		if len(items) == 0 {
 			continue
 		}
-		head := "\n\n" + g + "："
-		b.WriteString(head)
-		used += runeLen(head)
+		b.WriteString("\n\n" + g + "：")
 		for _, s := range items {
-			// Description is the primary discovery field per the agentskills.io spec;
-			// it should already describe "what + when to use". Fall back to WhenToUse
-			// only for legacy skills that haven't been updated yet.
-			desc := s.Description
-			if desc == "" {
-				desc = s.WhenToUse
-			}
-			desc = clipDesc(desc, listingDescChars)
 			line := "\n- " + s.Name
-			if !namesOnly {
-				full := line + ": " + desc
-				if used+runeLen(full) > maxSkillListingChars {
-					namesOnly = true // this and all following skills go name-only
-				} else {
-					line = full
-				}
+			if withDesc[g+"\x00"+s.Name] {
+				line += ": " + clipDesc(skillDesc(s), listingDescChars)
 			}
 			b.WriteString(line)
-			used += runeLen(line)
 		}
 	}
 	return b.String()
+}
+
+// skillDesc 返回清单里展示的描述：优先 Description，
+// 只对还没更新过的老技能回落到 WhenToUse。
+func skillDesc(s Skill) string {
+	if s.Description != "" {
+		return s.Description
+	}
+	return s.WhenToUse
 }
 
 // LoadDir loads skills from a directory. Each skill is a subdirectory containing
