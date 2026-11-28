@@ -463,6 +463,38 @@ var skillHints = []struct {
 	keys  []string
 	names []string
 }{
+	// —— Web 高级利用：必须排在「sql/注入」「jwt/越权」这些宽泛组之前，
+	// 否则二阶注入会被 "sql" 抢走、JWT 算法攻击会被 "jwt" 抢走 ——
+	{[]string{"走私", "smuggling"}, []string{"exploiting-http-request-smuggling"}},
+	{[]string{"反序列化", "deserial"}, []string{"exploiting-insecure-deserialization"}},
+	{[]string{"ssti", "模板注入", "template injection"}, []string{"exploiting-template-injection-vulnerabilities"}},
+	{[]string{"nosql"}, []string{"exploiting-nosql-injection-vulnerabilities"}},
+	{[]string{"原型链", "prototype pollution"}, []string{"exploiting-prototype-pollution-in-javascript"}},
+	{[]string{"竞态", "race condition", "并发漏洞"}, []string{"exploiting-race-condition-vulnerabilities"}},
+	{[]string{"websocket"}, []string{"exploiting-websocket-vulnerabilities"}},
+	{[]string{"参数污染", "hpp", "parameter pollution"}, []string{"performing-http-parameter-pollution-attack"}},
+	{[]string{"二次注入", "二阶注入", "second-order"}, []string{"performing-second-order-sql-injection"}},
+	{[]string{"缓存投毒", "cache poisoning"}, []string{"performing-web-cache-poisoning-attack"}},
+	{[]string{"waf", "防火墙绕过"}, []string{"performing-web-application-firewall-bypass"}},
+	{[]string{"业务逻辑", "business logic"}, []string{"testing-for-business-logic-vulnerabilities"}},
+	{[]string{"host 头", "host header", "主机头"}, []string{"testing-for-host-header-injection"}},
+	{[]string{"xxe", "xml 外部实体"}, []string{"testing-for-xxe-injection-vulnerabilities"}},
+	{[]string{"越权", "访问控制", "access control"}, []string{"testing-for-broken-access-control", "exploiting-broken-function-level-authorization"}},
+	{[]string{"jwt 算法", "算法混淆", "algorithm confusion"}, []string{"exploiting-jwt-algorithm-confusion-attack"}},
+	{[]string{"jwt none", "空算法"}, []string{"performing-jwt-none-algorithm-attack"}},
+	{[]string{"api 认证", "api 令牌"}, []string{"testing-api-authentication-weaknesses"}},
+	// —— 容器与云身份 ——
+	{[]string{"容器逃逸", "container escape", "逃逸出容器"}, []string{"escaping-containers-to-host"}},
+	{[]string{"kubernetes", "k8s"}, []string{"performing-kubernetes-penetration-testing"}},
+	{[]string{"entra", "azure ad", "azuread", "roadtools"}, []string{"attacking-entra-id-with-roadtools"}},
+	{[]string{"设备码", "device code"}, []string{"attacking-oauth-with-device-code-phishing"}},
+	{[]string{"microsoft graph", "graphrunner"}, []string{"post-exploiting-microsoft-graph-with-graphrunner"}},
+	// —— 网络层与无线 ——
+	{[]string{"smb", "metasploit"}, []string{"exploiting-smb-vulnerabilities-with-metasploit"}},
+	{[]string{"ssl stripping", "ssl 降级"}, []string{"performing-ssl-stripping-attack"}},
+	{[]string{"nmap", "端口扫描"}, []string{"scanning-network-with-nmap-advanced"}},
+	{[]string{"域传送", "zone transfer", "dns 枚举"}, []string{"performing-dns-enumeration-and-zone-transfer"}},
+	{[]string{"wifi", "wpa", "无线", "aircrack"}, []string{"performing-wifi-password-cracking-with-aircrack"}},
 	// —— Web 与 API（原有）——
 	{[]string{"弱口令", "爆破", "口令", "密码", "凭据", "credential"}, []string{"credential-theft", "auth-bypass"}},
 	{[]string{"sql", "注入"}, []string{"sql-injection-exploitation"}},

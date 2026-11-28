@@ -98,9 +98,12 @@ const (
 	// 8000 时只能容纳约 85 条技能描述（实测：149 条技能全带描述需要
 	// 13401 字符）。技能涨到 149 条后，顺序累加会让「横向移动」「云与容器」
 	// 「综合与方法论」三组整体降级成只有名字——而横向正是 HW 场景的核心。
-	// 提到 14000 可让 149 条全部带描述；再涨就用下面的按组轮转兜底，
-	// 保证不会出现「某几组永远看不到描述」。
-	maxSkillListingChars = 14000
+	// 提到 14000 可让 149 条全部带描述；技能再涨到 179 条（追加了 Web 注入、
+	// API 授权、容器逃逸、网络无线这批）后需要约 19700，故提到 20000。
+	// 再多就用下面的按组轮转兜底，保证不会出现「某几组永远看不到描述」。
+	// 代价是每轮 system prompt 多约 5000 字符（≈1200 token），相对于一次
+	// 任务动辄几十万的消耗可以忽略，而少一条技能正文的损失远大于此。
+	maxSkillListingChars = 20000
 	// listingDescChars 是"清单里每条技能允许出现的描述长度"。
 	//
 	// 与完整描述分开的原因：清单每轮都进 system prompt，而 59 个技能 ×
@@ -187,6 +190,7 @@ func (r *Registry) names() []string {
 // 先侦察、再打点、再提权、再横向，最后是云/容器与方法论。
 var skillGroups = []string{
 	"侦察与资产发现",
+	"网络与无线攻击",
 	"Web 与 API 利用",
 	"提权与后渗透",
 	"横向移动与内网穿透",
@@ -213,6 +217,12 @@ func skillGroup(name string) string {
 		"-source-exposure", "takeover", "bloodhound", "network-penetration", "attack-surface",
 		"intelligence-gathering", "reconnaissance"):
 		return "侦察与资产发现"
+	// 网络与无线放在 Web 之前：performing-packet-injection-attack 这个名字里也含
+	// injection，排在 Web 后面就会被 Web 组抢走。
+	case has("arp", "ssl-strip", "vlan", "mitm", "man-in-the-middle", "packet", "ipv6", "bgp",
+		"wifi", "wireless", "aircrack", "kismet", "netflow", "scapy", "wireshark", "tshark",
+		"zeek", "smb", "network-traffic", "network-flow", "wireless-security"):
+		return "网络与无线攻击"
 	case has("lateral", "pivot", "tunnel", "proxy", "psexec", "wmi", "winrm", "remote-exec",
 		"netexec", "moving-", "internal-network", "internal-reconnaissance"):
 		return "横向移动与内网穿透"
@@ -222,10 +232,15 @@ func skillGroup(name string) string {
 		"phishing", "spearphishing", "social-engineering", "coerc", "active-directory", "ad-",
 		"ransomware", "edr", "amsi", "evasion", "exfil", "dump", "nopac", "cve-"):
 		return "提权与后渗透"
-	case has("cloud", "aws", "azure", "gcp", "iam", "container", "kubernetes", "k8s", "docker"):
+	case has("cloud", "aws", "azure", "gcp", "iam", "container", "kubernetes", "k8s", "docker",
+		"entra", "graphrunner", "rbac", "pod-", "image-", "registry"):
 		return "云与容器"
 	case has("injection", "xss", "csrf", "ssrf", "xxe", "deserial", "idor", "upload", "logic", "auth", "api", "lfi", "metasploit", "web",
-		"hunt-", "sql", "inclusion", "wireless", "mobile", "iot", "thick-client", "binary-exploitation", "firmware", "hardware"):
+		"hunt-", "sql", "inclusion", "mobile", "iot", "thick-client", "binary-exploitation", "firmware", "hardware",
+		"smuggling", "template", "nosql", "prototype", "race", "websocket", "parameter-pollution",
+		"cache-", "waf", "host-header", "xml", "access-control", "cors", "redirect", "clickjacking",
+		"content-security", "graphql", "jwt", "oauth", "object-level", "function-level",
+		"mass-assignment", "csp"):
 		return "Web 与 API 利用"
 	default:
 		return "综合与方法论"
