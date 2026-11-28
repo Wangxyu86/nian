@@ -676,6 +676,14 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			if rs := []rune(strings.TrimSpace(a.Evidence)); len(rs) < 20 {
 				return actool.Errorf(fmt.Sprintf("evidence 太短（只有 %d 字），至少要能看出你请求了什么、服务端回了什么。例如「GET /download?file=../../app/app.py → 200，响应首行 import os」。", len(rs))), nil
 			}
+			// 平台自身不是靶场。实测 worker 报过一条「127.0.0.1:8788 与 8796 为
+			// 未授权的开放 HTTP 正向代理」——8788 是我们自己的记录代理、8796 是原版
+			// 基线的代理。那不是靶场的洞，是平台自己，报上去会污染战果、挂了评分
+			// 标准还会白算分。前两层（guard 拦命令、traffic 拦转发）管「别打它」，
+			// 这一层管「别把它写成成果」。
+			if addr := looksLikeInfraFinding(a.VulnClass, a.Summary, a.Evidence); addr != "" {
+				return actool.Errorf(fmt.Sprintf("这条不是在报靶场漏洞：%s 是渗透平台自身的基础设施（监控代理 / 管理接口 / 数据库），不是任务声明的靶标。把它当漏洞上报会污染战果，挂了评分标准还会白算分。请改用 record_fact 记一条事实说明「该端口是平台自身、不纳入测试范围」，然后回到任务的目标资产上继续。", addr)), nil
+			}
 			payload := map[string]any{"vulnclass": a.VulnClass, "severity": a.Severity, "summary": a.Summary,
 				"evidence": map[string]any{"by": t.worker, "poc": a.Evidence}}
 			repro := a.Reproduction

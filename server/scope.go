@@ -12,6 +12,7 @@ import (
 	"time"
 
 	pgdb "antifox/db"
+	"antifox/agent"
 	"antifox/scope"
 )
 
@@ -206,6 +207,10 @@ func (s *Server) SetControlPlane(appAddr, dsn string) {
 	if s.m != nil {
 		s.m.InstallScopeGate()
 	}
+	// 第三层：让 report_finding 拒收「把平台自身当靶场漏洞」的发现。
+	// 前两层（guard 拦命令、traffic 拦转发）管「别打它」，这一层管「别把
+	// 它写成成果」——实测有 worker 把平台自己的代理端口报成了开放代理漏洞。
+	agent.SetInfraAddrs(controlPlaneAddrs())
 }
 
 // ---------- GET /api/scope/requests?status=pending ----------
