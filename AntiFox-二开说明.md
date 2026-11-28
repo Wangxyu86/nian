@@ -165,7 +165,36 @@ planner 调 `prove_goal(goal_id, evidence_id, reason)` 时，不再直接生效�
 
 ---
 
+### 3.8 旁路提问：任务跑到一半可以问一句
+
+渗透测试经常是「挂上去跑两小时，中间想知道它在干嘛」。上游 artex-ld 有个 `/btw` 旁路提问，二开完整移植了它。
+
+**用起来**：任务详情页 → 会话 tab → 右上角「问一句」，或输入框直接打 `/btw 现在打到哪了`。
+
+**它回答的是什么**：不是重新规划一遍，也不是翻数据库猜，而是**提交那一刻主 Agent 最后一次模型请求的完整上下文快照**。所以它能准确说出「刚才卡在哪个接口」「已经拿到哪些凭据」。
+
+**为什么不打断任务**：旁路会话不创建 agent session、不接工具执行器、不写主 transcript / 活动流 / 任务图。它只是一次独立的模型调用，用快照当输入。
+
+**边界（都是实测出来的）**
+
+| 情况 | 表现 |
+|---|---|
+| 父会话还没有第一次模型调用 | 明确回「这个意图的 worker 还没有可用的上下文快照：它可能还没开始跑…」，**不会凭空编一个答案** |
+| 模型配置在快照之后改过 | 回「模型配置已删除或变化，请先运行主 Agent 更新上下文」——配置哈希对不上就不答 |
+| 同一会话已有提问在跑 | 409 busy |
+| 全局并发超过 4 | 429 |
+| 单次超过 120 秒 | 超时，答案保留已生成部分 |
+
+**两个只有踩过才知道的实现细节**
+
+1. `sidequestion.Attach()` 只负责把「这次请求属于谁」塞进 ctx，**真正把请求存成快照的是 `Bind()` 出来的 provider 包装层**。少了 `Bind`，日志显示已启用、但快照表永远是空的，界面上永远「还没有可用上下文」。
+2. 快照必须带与校验端**完全相同**的配置 Identity（sha256），否则每次提问都被判成「模型配置已变化」。agent 侧只有 provider 和模型名、拿不到完整配置，所以身份由 server 通过 `sideModelFor(taskID)` 注入。
+
+**实测（任务 57）**：主会话与 worker 两条快照都落库（47KB / 49KB，ver 7 / 9），POST 提问 202，30 秒后 `completed`，答案 191 字，准确复述了「目标 #766 已达成、首页 200、标题智慧园区门户、记录了 /login 与 /robots.txt 等入口」。
+
 ## 四、快速开始
+
+
 
 ### 环境要求
 
@@ -312,6 +341,8 @@ A：本版本基于 v2.1.0 的 `deef065`。上游后续改动需要手动 merge�
 | `score_items` | `target_hint`、`rubric_id` |
 | `knowledge_docs` | `status`（draft/active/archived）、`pack_id` |
 | `knowledge_config` | `require_review` |
+| `side_question_sessions` | 新增（旁路提问的上下文快照，每父会话一条最新） |
+| `side_question_requests` | 新增（旁路问答历史，含 running 部分唯一索引防同会话并发） |
 
 ### 主要代码位置
 
@@ -321,14 +352,17 @@ guard/          工具调用前的拦截（含 scope 接入点）
 verify/         完成判定的独立复核
 honeypot/       蜜罐签名库
 proxyauth/      代理的任务凭证
+sidequestion/   旁路提问（快照捕获 + 问答服务）
 server/replay.go        http_replay 工具
 server/notify.go        人工操作后唤醒任务
 server/rubric.go        评分标准
 server/score.go         评分项与计分
-db/rubric.go    db/score.go     db/llmretry.go
+server/side_questions.go 旁路提问的五条 HTTP 与快照落库
+db/rubric.go    db/score.go     db/llmretry.go     db/side_questions.go
 web/src/app/(main)/system/scope/            授权范围页
 web/src/app/(main)/system/knowledge/rubrics/ 评分标准页
 web/src/app/(main)/function/tasks/detail/_tabs/score-tab.tsx
+web/src/components/side-question-workspace.tsx  旁路提问面板
 ```
 
 ### 验证记录
@@ -340,6 +374,7 @@ web/src/app/(main)/function/tasks/detail/_tabs/score-tab.tsx
 - 范围越界：agent 试图扫 Docker 网段被拦，提交申请 → 人工批准 → 自动唤唤醒后继续
 - 证据错配：拿 A 系统的证据声称 B 系统的得分点 → 被拒
 - 一键安装：干净目录 + 独立容器 + 独立端口，53 张表、健康检查通过、管理员初始化成功
+- 旁路提问：任务跑起来后问「现在打到哪了」，30 秒内答出真实进展（含目标编号、首页状态码、页面标题、已发现的入口），且不打断主流程
 
 ---
 

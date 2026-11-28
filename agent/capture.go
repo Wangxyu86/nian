@@ -79,11 +79,14 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 		bound := sidequestion.Bind(s.Provider(), sideModelFor(p.TaskID))
 		ctx, deps = sidequestion.Attach(ctx, p, s.Deps(), bound)
 		s.SetDeps(deps)
-	} else {
+	} else if sidePublisher == nil || sideModelFor == nil {
+		// 只在这种真正装配失败的情况下记一条：没有 publisher/modelFor 意味着
+		// 服务端根本没把旁路能力挂上来，所有提问都会是「还没有可用上下文」。
+		// 「ctx 里没有父会话」是正常情况（set_goals 这类内部小调用本来就不需要
+		// 旁路），记下来只会误导排查。
 		sideArmedOnce.Do(func() {
-			_, hasParent := ctx.Value(sideParentKey{}).(sidequestion.Parent)
-			log.Printf("[btw] 快照捕获未启用：hasParent=%v hasPublisher=%v hasModel=%v（旁路提问会报「还没有可用上下文」）",
-				hasParent, sidePublisher != nil, sideModelFor != nil)
+			log.Printf("[btw] 旁路快照捕获未装配：hasPublisher=%v hasModel=%v（服务端没挂上，提问会报「还没有可用上下文」）",
+				sidePublisher != nil, sideModelFor != nil)
 		})
 	}
 	var reason harness.TerminalReason
