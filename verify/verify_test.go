@@ -153,3 +153,32 @@ func TestGoalMetAcceptsFullyProven(t *testing.T) {
 		t.Fatalf("全部已证明应允许收官，实际：%s", v.Reason)
 	}
 }
+
+// 汇总类目标天然要引用前面已经证明过的证据。实测任务 74 卡在这里：goal
+// 「汇总最终获得的权限范围与凭证信息」拿 1011 去证明，被驳「1011 已经用于证明 999」，
+// 而它又不可能凭空产生一条新证据——于是永远证明不了，任务只能空转。
+func TestProveAllowsSummaryGoalToReuseEvidence(t *testing.T) {
+	g := &fakeGraph{
+		nodes: []*db.Node{
+			goalNode(1, "取得管理后台的访问权限", "met"),
+			goalNode(2, "汇总最终获得的权限范围与凭证信息", "open"),
+			findingNode(3, "利用 /backup.zip 泄露的 admin/park@2024 登录 /login，302 跳 /admin 并取得 sid"),
+		},
+		edges: []db.Edge{{From: 3, Rel: db.RelProves, To: 1}},
+	}
+	if v := Prove(g, 2, 3, "这条 finding 记录了最终拿到后台的权限与凭证"); !v.OK {
+		t.Fatalf("汇总类目标应允许复用已有证据，却被拒：%s", v.Reason)
+	}
+}
+
+// 汇总类目标也不该被「权限类必须 finding」误伤：它文本里带「权限」「凭据」，
+// 但它要的是把已有的东西整理出来，不是再去拿一次权限。
+func TestProveSummaryGoalAcceptsFact(t *testing.T) {
+	g := &fakeGraph{nodes: []*db.Node{
+		goalNode(1, "汇总最终获得的权限范围与凭证信息，列成一张表", "open"),
+		factNode(2, "最终成果：后台管理员 admin/park@2024、可读 /etc/passwd、/backup.zip 含 2 个账号"),
+	}}
+	if v := Prove(g, 1, 2, "这条事实汇总了最终拿到的权限与凭证"); !v.OK {
+		t.Fatalf("汇总类目标应允许 fact 证明，却被拒：%s", v.Reason)
+	}
+}

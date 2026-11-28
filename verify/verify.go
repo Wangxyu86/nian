@@ -46,6 +46,19 @@ var privilegeKeywords = []string{
 	"横向", "内网", "域控", "提权", "凭据", "口令", "容器", "数据库", "堡垒机",
 }
 
+// summaryKeywords 识别「汇总类目标」—— 目标本身不是要去拿什么，而是要求把已经
+// 拿到的东西整理出来（「汇总最终获得的权限范围与凭证信息」）。
+//
+// 这类目标的证据天然是前面那几条 finding，它不可能凭空产生一条新证据。所以
+// 「一条证据只能证明一个目标」和「权限类必须由 finding 证明」两条规则对它都不
+// 成立：前者让它永远找不到可用证据，后者因为它文本里带「权限」「凭据」二字而
+// 要求它去做一次新的 report_finding —— 两条都指向一个不存在的动作，任务只能空转。
+var summaryKeywords = []string{
+	"汇总", "总结", "梳理", "整理成", "列举", "列出", "最终获得", "拿到哪些", "说明最终",
+}
+
+func isSummaryGoal(text string) bool { return containsAny(text, summaryKeywords) }
+
 // Prove 复核一次 prove_goal(goal_id, evidence_id, reason) 调用。
 func Prove(g Graph, goalID, evidenceID int64, reason string) Verdict {
 	if g == nil {
@@ -88,19 +101,25 @@ func Prove(g Graph, goalID, evidenceID int64, reason string) Verdict {
 		return reject("reason 过短（%d 字）：请说明「这条证据的哪一部分满足了目标的哪一个条件」", n)
 	}
 
-	// 一条证据只能证明一个目标。允许复用会让模型用同一条弱证据刷满所有目标。
-	if edges, err := g.Edges(5000); err == nil {
-		for _, e := range edges {
-			if e.Rel == db.RelProves && e.From == evidenceID && e.To != goalID {
-				return reject("证据节点 %d 已经用于证明目标 %d：一条证据只能证明一个目标，请分别取证", evidenceID, e.To)
+	// 汇总类目标（「汇总我最终拿到了哪些权限和凭证」）天然要引用前面已经证明过的
+	// 证据，它不可能凭空产生一条全新的证据。下面两条规则对它都不成立，硬套必然
+	// 死锁——实测任务 74 就卡在「汇总最终获得的权限范围与凭证信息」上反复被驳：
+	// 「证据节点 1011 已经用于证明目标 999」。
+	goalText := payloadText(goal.Payload)
+	if !isSummaryGoal(goalText) {
+		// 一条证据只能证明一个目标。允许复用会让模型用同一条弱证据刷满所有目标。
+		if edges, err := g.Edges(5000); err == nil {
+			for _, e := range edges {
+				if e.Rel == db.RelProves && e.From == evidenceID && e.To != goalID {
+					return reject("证据节点 %d 已经用于证明目标 %d：一条证据只能证明一个目标，请分别取证", evidenceID, e.To)
+				}
 			}
 		}
-	}
 
-	// 权限类目标必须由 finding 证明。
-	goalText := payloadText(goal.Payload)
-	if containsAny(goalText, privilegeKeywords) && ev.Kind != db.KindFinding {
-		return reject("目标要求的是「拿到权限/访问」，而证据 %d 是 fact（探索结论）。请先用 report_finding 记录可复现的漏洞或权限证据（附复现过程与流量），再用该 finding 证明", evidenceID)
+		// 权限类目标必须由 finding 证明。
+		if containsAny(goalText, privilegeKeywords) && ev.Kind != db.KindFinding {
+			return reject("目标要求的是「拿到权限/访问」，而证据 %d 是 fact（探索结论）。请先用 report_finding 记录可复现的漏洞或权限证据（附复现过程与流量），再用该 finding 证明", evidenceID)
+		}
 	}
 
 	return ok
