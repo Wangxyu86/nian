@@ -684,6 +684,13 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			if addr := looksLikeInfraFinding(a.VulnClass, a.Summary, a.Evidence); addr != "" {
 				return actool.Errorf(fmt.Sprintf("这条不是在报靶场漏洞：%s 是渗透平台自身的基础设施（监控代理 / 管理接口 / 数据库），不是任务声明的靶标。把它当漏洞上报会污染战果，挂了评分标准还会白算分。请改用 record_fact 记一条事实说明「该端口是平台自身、不纳入测试范围」，然后回到任务的目标资产上继续。", addr)), nil
 			}
+			// 6-gate 校验里的 Gate 3（Impact verified, not theoretical）：漏洞的「影响」
+			// 必须被实际验证过。实测有 worker 写「可能存在 SQL 注入」「理论上可造成 RCE」
+			// 就上报 —— 这种条目事后复测站不住，还会把战果数虚增，挂了评分标准会白算分。
+			// 判据故意放宽：evidence 里只要出现实测痕迹就放行，宁可放过也不误杀。
+			if w := looksLikeTheoreticalFinding(a.Summary, a.Evidence); w != "" {
+				return actool.Errorf(fmt.Sprintf("这条看起来是「理论推断」而不是「实测结果」：摘要里出现了「%s」。report_finding 只登记已经打出来的漏洞——需要「我发了什么请求、服务端回了什么、这件事造成了什么后果」这三样。如果确实还没有实际验证过，请先用 Bash 或 http_request 打一次，把真实响应补进 evidence 再上报；如果只是怀疑存在，请改用 record_fact 记为一条待验线索。", w)), nil
+			}
 			payload := map[string]any{"vulnclass": a.VulnClass, "severity": a.Severity, "summary": a.Summary,
 				"evidence": map[string]any{"by": t.worker, "poc": a.Evidence}}
 			repro := a.Reproduction
@@ -1305,4 +1312,44 @@ func looksLikeSummaryNotVuln(vulnclass, summary string) bool {
 		}
 	}
 	return true
+}
+
+// looksLikeTheoreticalFinding 判断一条 report_finding 是不是「只有理论、没有实测」。
+//
+// 这是从 claude-pentest-skills 的 6-gate 校验里吸收的 Gate 3（Impact verified,
+// not theoretical）。我们的前四道闸门（总结误用、空证据、平台自身、判重）都管
+// 「这条记住得对不对」，没人管「这条是不是真的打出来了」。实测有 worker 写
+// 「可能存在 SQL 注入」就上报，这种条目在复测时站不住，也会把战果数虚增。
+//
+// 判据故意放宽，只拒「明确的理论措辞 + 证据里毫无实测痕迹」的组合：
+// evidence 里出现状态码 / 回显 / 输出之类就一律放行 —— 宁可放过「它其实验过、
+// 只是措辞保守」的真漏洞，也不要因为它写了「可能」就拒掉。
+func looksLikeTheoreticalFinding(summary, evidence string) string {
+	theoryWords := []string{
+		"理论上", "理论存在", "可能造成", "可能存在", "疑似", "疑似存在",
+		"尚未验证", "未经证实", "推测", "推断", "应当是", "很可能",
+		"潜在风险", "存在风险", "假设该",
+	}
+	hit := ""
+	for _, w := range theoryWords {
+		if strings.Contains(summary, w) {
+			hit = w
+			break
+		}
+	}
+	if hit == "" {
+		return ""
+	}
+	// 实测痕迹：出现任一就认为它验过，放行。
+	provenMarks := []string{
+		"-> ", "=> ", "HTTP/", "状态码", "响应", "回显", "返回了", "输出",
+		"登录成功", "uid=", "root:", "200", "500", "403", "404", "错误",
+		"报错", "响应体", "response", "status",
+	}
+	for _, p := range provenMarks {
+		if strings.Contains(evidence, p) {
+			return ""
+		}
+	}
+	return hit
 }

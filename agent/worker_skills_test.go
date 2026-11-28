@@ -122,3 +122,34 @@ func TestSkillHintsCoverRedTeamSkills(t *testing.T) {
 		}
 	}
 }
+
+// AI / LLM 攻击技能的兜底映射。这一类的意图里常同时出现「注入」「越权」等词，
+// 如果映射排在 sql/注入 那组之后就会被抢走 —— 这条测试守的就是那个顺序。
+func TestSkillHintsCoverAISkills(t *testing.T) {
+	root := t.TempDir()
+	for _, n := range []string{
+		"testing-for-system-prompt-leakage",
+		"testing-prompt-injection-in-rag-pipelines",
+		"detecting-indirect-prompt-injection",
+		"red-teaming-llms-with-garak",
+		"orchestrating-llm-attacks-with-pyrit",
+	} {
+		writeTestSkill(t, root, n, "d", "body-"+n)
+	}
+	w := &Worker{}
+	w.SetSkillDir(root)
+
+	cases := []struct{ intent, want string }{
+		{"测试这个聊天机器人是否存在提示词注入，能否套出系统提示词", "testing-for-system-prompt-leakage"},
+		{"尝试越狱这个 AI 客服", "testing-for-system-prompt-leakage"},
+		{"在上传的文档里藏指令，测试间接注入", "detecting-indirect-prompt-injection"},
+		{"测试 RAG 管道的提示词注入", "testing-prompt-injection-in-rag-pipelines"},
+		{"对大模型应用做一轮红队测试", "red-teaming-llms-with-garak"},
+	}
+	for _, c := range cases {
+		got := w.skillsForIntent(intentWithSummary(c.intent))
+		if !strings.Contains(got, c.want) {
+			t.Errorf("意图 %q 应当命中 %s，实际注入: %q", c.intent, c.want, got)
+		}
+	}
+}

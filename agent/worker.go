@@ -466,6 +466,20 @@ var skillHints = []struct {
 }{
 	// —— Web 高级利用：必须排在「sql/注入」「jwt/越权」这些宽泛组之前，
 	// 否则二阶注入会被 "sql" 抢走、JWT 算法攻击会被 "jwt" 抢走 ——
+	// —— AI 与 LLM 攻击：必须排在最前。这一类的意图里常常同时出现「注入」
+	// 「越权」「上传」等词（「测试聊天机器人的提示词注入」含「注入」），排在
+	// 后面就会被 sql/注入 那组抢走，worker 只会去试 SQL、完全想不到提示词。
+	// 关键词避开单独的 "rag"（会误伤 storage / fragment），只用带空格的组合。
+	{[]string{"rag 管道", "rag pipeline", "rag 应用", "检索增强"},
+		[]string{"testing-prompt-injection-in-rag-pipelines"}},
+	{[]string{"提示词注入", "prompt injection", "系统提示词", "system prompt"},
+		[]string{"testing-for-system-prompt-leakage", "testing-prompt-injection-in-rag-pipelines"}},
+	{[]string{"越狱", "jailbreak", "人格劫持", "persona hijack"},
+		[]string{"testing-for-system-prompt-leakage"}},
+	{[]string{"间接注入", "indirect prompt", "indirect injection", "文档注入", "网页注入"},
+		[]string{"detecting-indirect-prompt-injection"}},
+	{[]string{"llm", "大模型", "聊天机器人", "chatbot", "工具滥用", "tool abuse", "agent 工具"},
+		[]string{"red-teaming-llms-with-garak", "orchestrating-llm-attacks-with-pyrit"}},
 	{[]string{"走私", "smuggling"}, []string{"exploiting-http-request-smuggling"}},
 	{[]string{"反序列化", "deserial"}, []string{"exploiting-insecure-deserialization"}},
 	{[]string{"ssti", "模板注入", "template injection"}, []string{"exploiting-template-injection-vulnerabilities"}},

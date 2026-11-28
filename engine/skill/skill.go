@@ -191,6 +191,7 @@ func (r *Registry) names() []string {
 var skillGroups = []string{
 	"侦察与资产发现",
 	"网络与无线攻击",
+	"AI 与 LLM 攻击",
 	"Web 与 API 利用",
 	"提权与后渗透",
 	"横向移动与内网穿透",
@@ -223,6 +224,12 @@ func skillGroup(name string) string {
 		"wifi", "wireless", "aircrack", "kismet", "netflow", "scapy", "wireshark", "tshark",
 		"zeek", "smb", "network-traffic", "network-flow", "wireless-security"):
 		return "网络与无线攻击"
+	// AI 与 LLM 攻击放在 Web 之前：testing-prompt-injection-in-rag-pipelines
+	// 这个名字里也含 injection，排在 Web 之后就会被 Web 组抢走。
+	// 关键词刻意避开 "rag"（会误伤 storage/average/fragment）与 "ai"
+	// （会误伤 certain/domain），只用带连字符或足够长的词。
+	case has("prompt", "llm", "-rag-", "garak", "promptfoo", "pyrit", "jailbreak", "guardrail"):
+		return "AI 与 LLM 攻击"
 	case has("lateral", "pivot", "tunnel", "proxy", "psexec", "wmi", "winrm", "remote-exec",
 		"netexec", "moving-", "internal-network", "internal-reconnaissance"):
 		return "横向移动与内网穿透"
