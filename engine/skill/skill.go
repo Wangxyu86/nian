@@ -205,16 +205,22 @@ func skillGroup(name string) string {
 	}
 	switch {
 	case has("recon", "osint", "subdomain", "dns-", "-dns", "fingerprint", "enum", "scan",
-		"-source-exposure", "takeover"):
+		"-source-exposure", "takeover", "bloodhound", "network-penetration", "attack-surface",
+		"intelligence-gathering", "reconnaissance"):
 		return "侦察与资产发现"
-	case has("lateral", "pivot", "tunnel", "proxy", "psexec", "wmi", "winrm", "remote-exec"):
+	case has("lateral", "pivot", "tunnel", "proxy", "psexec", "wmi", "winrm", "remote-exec",
+		"netexec", "moving-", "internal-network", "internal-reconnaissance"):
 		return "横向移动与内网穿透"
-	case has("privesc", "privilege", "credential", "hash", "mimikatz", "shell", "post-exploit", "persistence", "pth", "kernel"):
+	case has("privesc", "privilege", "credential", "hash", "mimikatz", "shell", "post-exploit", "persistence", "pth", "kernel",
+		"kerberos", "kerberoast", "ticket", "dcsync", "zerologon", "eternalblue", "ntlm", "relay", "dpapi",
+		"delegation", "adcs", "shadow-credential", "c2", "covenant", "sliver", "havoc", "evilginx",
+		"phishing", "spearphishing", "social-engineering", "coerc", "active-directory", "ad-",
+		"ransomware", "edr", "amsi", "evasion", "exfil", "dump", "nopac", "cve-"):
 		return "提权与后渗透"
 	case has("cloud", "aws", "azure", "gcp", "iam", "container", "kubernetes", "k8s", "docker"):
 		return "云与容器"
 	case has("injection", "xss", "csrf", "ssrf", "xxe", "deserial", "idor", "upload", "logic", "auth", "api", "lfi", "metasploit", "web",
-		"hunt-"):
+		"hunt-", "sql", "inclusion", "wireless", "mobile", "iot", "thick-client", "binary-exploitation", "firmware", "hardware"):
 		return "Web 与 API 利用"
 	default:
 		return "综合与方法论"
