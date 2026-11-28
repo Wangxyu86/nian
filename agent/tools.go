@@ -1265,8 +1265,13 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		t.graphOverview(), t.listFindings(), t.listFacts(), t.nodeDetail(),
 		t.getWorkerOutput(), t.getWorkerTrace(), t.searchAllWorkerTraces(), t.listGoals(), t.addIntent(), t.proveGoal(), t.goalMet(),
 		t.killWorkTool(), t.steerWorkTool(),
-		// report_finding：规划态势研判时若自身已确证漏洞，可直接登记（与 worker 同工具）。
-		t.addFinding(),
+		// 注意：这里故意不给 report_finding。
+		// planner 看不到探索图细节（只有 worker 的产物摘要），它「确证」的方式往往是
+		// 把已经登记过的几条 worker 发现再包装成一条「综合结论」。实测产物长这样：
+		// vulnclass =「综合渗透结论：管理员级接管 + 全量凭证泄露 + 多类可利用漏洞入口」，
+		// summary 里逐条引用 986/987/989/992 并给出最终结论 —— 那不是一条漏洞，是报告。
+		// 它进了 findings 表就会把 6 条独立发现压成 1 条 high，还虚增发现数、污染报告。
+		// 汇总该用 record_fact 写事实，或直接走 report（那个按 findings 表生成）。
 		// list_companies：查看企业列表 + scope + 资产数（拿 company_id / 理解归属范围）。
 		t.listCompanies(),
 		// list_assets：规划时按需查资产（提示词里明确要求"只有需要某一片的细节时才按需调
@@ -1291,7 +1296,10 @@ func looksLikeSummaryNotVuln(vulnclass, summary string) bool {
 	if vc == "" {
 		return false
 	}
-	summaryWords := []string{"成果汇总", "最终成果", "最终报告", "渗透测试最终", "攻击链总结", "测试总结", "汇报材料", "总结报告", "总体成果"}
+	summaryWords := []string{"成果汇总", "最终成果", "最终报告", "渗透测试最终", "攻击链总结", "测试总结", "汇报材料", "总结报告", "总体成果",
+		// 实测漏网：planner 写的「综合渗透结论」「最终汇总结论」不在这张表里，而它
+		// summary 里又提到「路径遍历」「反射型 XSS」等漏洞词，于是被判成了真漏洞。
+		"综合渗透结论", "汇总结论", "最终汇总", "综合结论", "结论汇总", "渗透结论"}
 	hasSummaryWord := false
 	for _, w := range summaryWords {
 		if strings.Contains(vc, w) || strings.Contains(summary, w) {
