@@ -2,13 +2,45 @@ package agent
 
 import (
 	"context"
+	"log"
 	"strings"
+	"sync"
 
 	"antifox/engine/agentcore"
 	"antifox/engine/harness"
 	"antifox/engine/llm"
 	"antifox/db"
+	"antifox/sidequestion"
 )
+
+// 旁路提问（/btw）需要知道「这次跑的是谁的会话」，才能在任务跑到一半时被人
+// 问一句「现在打到哪了」而不打断主流程。父会话的身份由调用方（worker /
+// planner）用 WithSideParent 挂在 ctx 上，captureRunSession 看到就把模型调用
+// 边界包一层快照捕获 —— 没有挂就完全走原路径，零开销。
+type sideParentKey struct{}
+
+// WithSideParent 标记本次运行属于哪个父会话（任务主会话 / 某个 intent 的
+// worker 会话）。只有挂了它，旁路提问才能在这条会话上提问。
+func WithSideParent(ctx context.Context, p sidequestion.Parent) context.Context {
+	return context.WithValue(ctx, sideParentKey{}, p)
+}
+
+// sidePublisher 由 server 在启动时注入（落库实现）。没有它就只挂父会话身份、
+// 不装快照捕获 —— 旁路提问查不到快照时会明确报「还没有可用上下文」，而不是
+// 悄悄回答一个凭空编的答案。
+var sidePublisher sidequestion.Publisher
+
+// sideModelFor 由 server 注入：给一个任务 id，返回它这次运行用的模型身份。
+// 快照必须带上与旁路提问校验时同一个 Identity，否则每次提问都会被判成
+// 「模型配置已变化」—— 二开的 agent 只持有 prov 和 model 名，拿不到完整配置，
+// 所以这个身份只能由 server 提供。
+var sideModelFor func(taskID int64) sidequestion.Model
+
+// SetSidePublisher 装配旁路提问的快照落库回调与模型身份来源。
+func SetSidePublisher(p sidequestion.Publisher, modelFor func(taskID int64) sidequestion.Model) {
+	sidePublisher = p
+	sideModelFor = modelFor
+}
 
 // captureRun drives one agent turn-to-completion over Session.Prompt and emits a
 // coalesced ActivityRecord per execution step (tool_use / tool_result / text /
@@ -27,10 +59,33 @@ func captureRun(ctx context.Context, opts agentcore.Options, input string, emit 
 	return captureRunSession(ctx, s, input, emit)
 }
 
+// sideArmedOnce 只让「快照捕获为什么没装上」的诊断打一次日志 —— 每个 worker
+// 每轮都打会刷屏，但完全不记录的话，界面上只会看到「还没有可用上下文」，
+// 无从判断是父会话没挂上、还是 publisher 没注入。
+var sideArmedOnce sync.Once
+
 // captureRunSession is captureRun over an existing session, so a caller can run
 // multiple prompts on the SAME conversation (e.g. a settlement round that reuses
 // the worker's accumulated context after the main run hit max_turns).
 func captureRunSession(ctx context.Context, s *agentcore.Session, input string, emit func(db.Activity)) (string, harness.TerminalReason, error) {
+	// 挂了父会话身份才装快照捕获：旁路提问靠它拿到「主 Agent 最后一次模型
+	// 请求的完整上下文」，而不是靠翻数据库猜当时在干什么。
+	if p, ok := ctx.Value(sideParentKey{}).(sidequestion.Parent); ok && sidePublisher != nil && sideModelFor != nil {
+		var deps harness.QueryDeps
+		ctx = sidequestion.WithPublisher(ctx, sidePublisher)
+		// provider 必须过一层 Bind：Attach 只负责把「这次请求属于谁」塞进 ctx，
+		// 真正把请求内容存成快照的是 Bind 出来的包装层。少了这层，Attach 装上了
+		// 也永远不会发布 —— 表现是接了但界面上永远「还没有可用上下文」。
+		bound := sidequestion.Bind(s.Provider(), sideModelFor(p.TaskID))
+		ctx, deps = sidequestion.Attach(ctx, p, s.Deps(), bound)
+		s.SetDeps(deps)
+	} else {
+		sideArmedOnce.Do(func() {
+			_, hasParent := ctx.Value(sideParentKey{}).(sidequestion.Parent)
+			log.Printf("[btw] 快照捕获未启用：hasParent=%v hasPublisher=%v hasModel=%v（旁路提问会报「还没有可用上下文」）",
+				hasParent, sidePublisher != nil, sideModelFor != nil)
+		})
+	}
 	var reason harness.TerminalReason
 	rec := func(r db.Activity) {
 		if emit != nil {
@@ -111,6 +166,12 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 			}
 		case harness.KindResult:
 			if ev.Terminal != nil {
+				// 先把最终一轮的完整消息补进快照，再收尾：终态之后不会再有模型
+				// 请求，但最后一条工具结果是在它之后才落地的，不补进快照就会让
+				// 旁路提问看不到「最后做了什么」。中止的流不补（半截消息没有价值）。
+				if ev.Terminal.Reason != harness.ReasonAbortedStreaming {
+					sidequestion.Finish(ctx, ev.Terminal.Messages)
+				}
 				finalText = ev.Terminal.Text
 				reason = ev.Terminal.Reason
 				// the buffered tail text usually equals Terminal.Text (final answer);

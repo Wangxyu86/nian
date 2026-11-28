@@ -24,12 +24,15 @@ import type {
   UpdateCheck,
 } from "@/lib/types";
 
-function getToken(): string | null {
+export function getToken(): string | null {
   if (typeof window === "undefined") return null;
   return localStorage.getItem(TOKEN_KEY);
 }
 
-async function http<T>(path: string, init?: RequestInit): Promise<T> {
+// http 对外导出：旁路提问（lib/side-questions.ts）要复用它，才能共用同一套
+// token 续期、401 处理与错误消息提取 —— 自己写一份 fetch 会漏掉滑动续期，
+// 表现为「用久了之后 /btw 突然 401，刷新一下又好了」。
+export async function http<T>(path: string, init?: RequestInit): Promise<T> {
   if (MOCK) return mockHandle<T>(init?.method ?? "GET", path, init?.body ?? null);
   const token = getToken();
   const r = await fetch(`/api${path}`, {
@@ -105,6 +108,12 @@ export function sseUrl(path: string): string {
   const token = getToken();
   const sep = path.includes("?") ? "&" : "?";
   return token ? `${base}${path}${sep}token=${encodeURIComponent(token)}` : `${base}${path}`;
+}
+
+// openSSE 打开一条 SSE 流。单独抽出来是为了让调用方不用重复写 sseUrl 拼接 ——
+// 拼错一个 & 号就会静默拿不到 token，表现为「SSE 一直 401 但页面不报错」。
+export function openSSE(path: string): EventSource {
+  return new EventSource(sseUrl(path));
 }
 
 const get = <T>(p: string) => http<T>(p);

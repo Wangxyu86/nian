@@ -320,6 +320,17 @@ func (s *Session) Reset() { s.messages = nil; s.usage = llm.Usage{} }
 // SessionID returns the transcript session id (empty if persistence is off).
 func (s *Session) SessionID() string { return s.sessionID }
 
+// SetDeps 替换本会话的模型调用边界。旁路提问（sidequestion）用它把
+// CallModel/CallModelSync 包一层快照捕获，其它用途零散注入测试桩也走这里。
+// 必须在第一次 Prompt 之前调用。
+func (s *Session) SetDeps(deps harness.QueryDeps) { s.opts.Deps = deps }
+
+// Deps 返回当前装配的模型调用边界（可能为零值，此时 harness 会用 Provider 兜底）。
+func (s *Session) Deps() harness.QueryDeps { return s.opts.Deps }
+
+// Provider 返回本会话使用的模型后端，供上层做需要直接发请求的旁路能力。
+func (s *Session) Provider() llm.Provider { return s.opts.Provider }
+
 // UnlockSet returns the session's deferred-tool call gate (nil when no deferred
 // tools). Hosts Add() to it to unlock skill-gated tools at runtime.
 func (s *Session) UnlockSet() *tool.UnlockSet { return s.unlock }

@@ -19,6 +19,7 @@ import (
 	"antifox/engine/skill"
 	actool "antifox/engine/tool"
 	"antifox/engine/transcript"
+	"antifox/sidequestion"
 )
 
 // Worker is an LLM work agent (docs §4.4): it claims ONE intent, completes it
@@ -321,6 +322,14 @@ func (w *Worker) Execute(ctx context.Context, name string, taskID int64, as *db.
 	}
 	// 把 taskID 绑进 ctx：宿主工具（http_replay 等）据此做按任务的范围判定与审计。
 	ctx = WithTaskID(ctx, taskID)
+	// 挂上旁路提问（/btw）的父会话身份：本 worker 的模型调用会被包装成快照捕获器，
+	// 操作员中途问「你现在打到哪了」时，回答基于的是这里捕获的那份请求快照，
+	// 而不是重新开始一轮对话。ExplorationID 只能从 ts 取（db.Node 没有这个字段）。
+	ctx = WithSideParent(ctx, sidequestion.Parent{
+		TaskID:        taskID,
+		ExplorationID: ts.ID(),
+		IntentID:      intent.ID,
+	})
 	if as != nil {
 		tsx.SetAssetStore(as, as.Companies())
 	}

@@ -968,3 +968,58 @@ INSERT INTO knowledge_config (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 -- 审核开关：开启时新导入的文档落 draft，必须人工放行才可被检索。
 -- 默认开启，因为"知识被 agent 当作权威依据"这件事本身是供应链风险。
 ALTER TABLE knowledge_config ADD COLUMN IF NOT EXISTS require_review BOOLEAN NOT NULL DEFAULT true;
+
+-- =====================================================================
+-- 旁路提问（/btw）：任务在跑的时候，人能问一句「现在打到哪了」而不打断任务。
+--
+-- 设计要点（照搬上游 artex-ld 的 sidequestion，按其语义移植）：
+--   * 回答依据的是「主 Agent 最近一次模型请求的上下文快照」，不是当前 DB 状态。
+--     快照是只读的，旁路问答永远不写主 transcript、不写活动流、不碰任务图。
+--   * 旁路有自己的记忆（memory）：历史问答、早期摘要、快照摘要。它和被问的
+--     主任务完全隔离，主任务的压缩不会动它。
+--   * 每个父会话同时只允许一个 running 请求（唯一索引兜住），防止并发打穿。
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS side_question_sessions (
+    session_key    TEXT PRIMARY KEY,
+    conversation_id BIGINT REFERENCES conversations(id) ON DELETE CASCADE,
+    task_id        BIGINT REFERENCES tasks(id) ON DELETE CASCADE,
+    exploration_id BIGINT REFERENCES explorations(id) ON DELETE CASCADE,
+    intent_id      BIGINT REFERENCES exploration_nodes(id) ON DELETE CASCADE,
+    approval_id    BIGINT REFERENCES intercept_pending(id) ON DELETE CASCADE,
+    run_id         BIGINT NOT NULL,
+    version        BIGINT NOT NULL,
+    snapshot       JSONB NOT NULL,
+    generation     BIGINT NOT NULL DEFAULT 0,
+    memory         JSONB NOT NULL DEFAULT '{}',
+    CHECK (approval_id IS NOT NULL OR
+        (conversation_id IS NOT NULL AND task_id IS NULL AND exploration_id IS NULL AND intent_id IS NULL)
+        OR (conversation_id IS NULL AND task_id IS NOT NULL AND exploration_id IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_side_sessions_conv ON side_question_sessions(conversation_id);
+CREATE INDEX IF NOT EXISTS idx_side_sessions_task ON side_question_sessions(task_id);
+CREATE INDEX IF NOT EXISTS idx_side_sessions_exp ON side_question_sessions(exploration_id);
+CREATE INDEX IF NOT EXISTS idx_side_sessions_intent ON side_question_sessions(intent_id);
+CREATE INDEX IF NOT EXISTS idx_side_sessions_approval ON side_question_sessions(approval_id);
+
+CREATE TABLE IF NOT EXISTS side_question_requests (
+    id           TEXT PRIMARY KEY,
+    ordinal      BIGSERIAL UNIQUE,
+    session_key  TEXT NOT NULL REFERENCES side_question_sessions(session_key) ON DELETE CASCADE,
+    generation   BIGINT NOT NULL,
+    client_id    TEXT NOT NULL,
+    question     TEXT NOT NULL,
+    answer       TEXT NOT NULL DEFAULT '',
+    status       TEXT NOT NULL CHECK(status IN ('running','completed','failed','cancelled','interrupted')),
+    error        TEXT NOT NULL DEFAULT '',
+    model        JSONB NOT NULL,
+    snapshot_at  TIMESTAMPTZ NOT NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+    sequence     BIGINT NOT NULL DEFAULT 0,
+    usage        JSONB NOT NULL DEFAULT '{}',
+    context_info JSONB NOT NULL DEFAULT '{}',
+    UNIQUE(session_key,generation,client_id)
+);
+-- 一个父会话同时只允许一条 running：重复提交被这条唯一索引挡掉。
+CREATE UNIQUE INDEX IF NOT EXISTS idx_side_request_running ON side_question_requests(session_key) WHERE status='running';
+CREATE INDEX IF NOT EXISTS idx_side_requests_history ON side_question_requests(session_key,ordinal DESC);
+

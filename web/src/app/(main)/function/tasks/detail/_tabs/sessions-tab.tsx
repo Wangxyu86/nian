@@ -37,6 +37,8 @@ import type {
   TaskNode,
   TokenTotal,
 } from "@/lib/types";
+import { SideQuestionButton, SideQuestionWorkspace } from "@/components/side-question-workspace";
+import { useSideQuestions } from "@/hooks/use-side-questions";
 
 // statusIcon maps a session status to its icon. Worker terminal states are
 // distinct & color-coded: 完成(绿勾圈) / 取消停止(琥珀斜杠圈) / 出错(红叉圈) /
@@ -191,6 +193,10 @@ function SessionItem({
 }
 
 export function SessionsTab({ taskId }: { taskId: string }) {
+  // 旁路提问（/btw）：父会话指到本任务的 chat 路由，回答基于提交时的上下文快照，
+  // 不会另起 agent 会话、不接工具、不写主 transcript —— 所以在任务跑到一半时问
+  // 「现在打到哪了」不会打断它。
+  const side = useSideQuestions(`/api/tasks/${taskId}/chat`);
   const [activeId, setActiveId] = React.useState(MAIN_ID);
   // Live activity stream — the primary data for this tab.
   const [allActivity, setAllActivity] = React.useState<Activity[]>([]);
@@ -387,9 +393,9 @@ export function SessionsTab({ taskId }: { taskId: string }) {
       // optimistic local echo — drop any entry the persisted (SSE) copy already
       // covers, so messages don't show twice once the backend round-trips.
       const mine = allActivity.filter((a) => a.worker === "mainagent");
-      const seen = new Set(mine.map((a) => `${a.kind} ${a.summary}`));
+      const seen = new Set(mine.map((a) => `${a.kind}\u0000${a.summary}`));
       const pending = chatExtra.filter(
-        (a) => !seen.has(`${a.kind} ${a.summary}`),
+        (a) => !seen.has(`${a.kind}\u0000${a.summary}`),
       );
       return [...mine, ...pending].sort((a, b) => a.seq - b.seq);
     }
@@ -604,6 +610,9 @@ export function SessionsTab({ taskId }: { taskId: string }) {
       </div>
 
       {/* Right: transcript */}
+      {/* className="contents" 让这层 wrapper 不生成盒子：右侧 transcript 仍然是 grid
+          的第二个格子，旁路面板以浮层形式出现在右侧，不动原有布局。 */}
+      <SideQuestionWorkspace side={side} label="问一句" mode="floating" className="contents">
       <div className="flex min-w-0 flex-col overflow-hidden rounded-lg border bg-card">
         <div className="flex items-center gap-2 border-b px-4 py-2.5">
           {(() => {
@@ -646,6 +655,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
               </span>
             )}
             {isMain && <span>可交互</span>}
+            <SideQuestionButton side={side} label="问一句" />
           </div>
         </div>
         {/* Force Radix's internal viewport wrapper (display:table, sizes to content)
@@ -703,6 +713,7 @@ export function SessionsTab({ taskId }: { taskId: string }) {
           </div>
         )}
       </div>
+      </SideQuestionWorkspace>
     </div>
     </TooltipProvider>
   );

@@ -55,6 +55,11 @@ type Server struct {
 	enrichMu   sync.Mutex
 	enrichJobs map[int64]*enrichJob
 
+	// side 是旁路提问（/btw）的运行表：pending/latest 是还没落盘的快照缓存，
+	// runs 是在跑的提问（用于停止与并发上限）。快照由 agent 侧在每次模型调用
+	// 边界发布过来 —— 见 side_questions.go 的 initSideQuestions。
+	side *sideQuestionState
+
 	cfgMu     sync.Mutex
 	mainAgent *agent.MainAgent // nil when no LLM provider is configured
 	chatAgent *agent.ChatAgent // conversational runner for the chat page; nil w/o LLM
@@ -138,6 +143,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string) *Serv
 	s.loginLimiter = newLoginLimiter()
 	s.llmHealth = newLLMHealthRegistry(m.pg) // process-wide LLM circuit breaker (restores cooling windows)
 	s.applyRetryPolicy()                     // 把「重试与退避」里配的熔断参数推给 Registry
+	// 旁路提问（/btw）：订阅 agent 侧发布的上下文快照并异步落库。
+	// 放在这里而不是 Handler() 里，是因为快照订阅必须早于任何任务启动。
+	s.initSideQuestions()
 	// 多用户 RBAC：首启迁移旧单用户密码为内置 admin + 播种角色/权限（幂等）。
 	s.bootstrapRBAC()
 	// 内置 skill 库：把 embed 进二进制的默认 skill 物化到 skillDir（仅缺失时写）。
@@ -600,6 +608,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/update/apply", s.updateApply)
 	mux.HandleFunc("POST /api/update/rollback", s.updateRollback)
 	mux.HandleFunc("GET /api/update/stream", s.updateStream)
+
+	// 旁路提问（/btw）：任务跑到一半问「现在打到哪了」，不打断主流程。
+	s.registerSideRoutes(mux)
 
 	mux.HandleFunc("GET /api/tasks", s.listTasks)
 	mux.HandleFunc("POST /api/tasks", s.createTask)

@@ -15,6 +15,7 @@ import (
 	actool "antifox/engine/tool"
 	"antifox/engine/transcript"
 	"antifox/db"
+	"antifox/sidequestion"
 )
 
 // Planner is the event-driven LLM planner (docs §4.3): each time the asset or
@@ -316,6 +317,12 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		runCtx, cancel = context.WithTimeout(ctx, maxDur+settleHardGrace)
 		defer cancel()
 	}
+	// 挂上旁路提问（/btw）的父会话身份。这里没有 IntentID：planner 本身不产意图，
+	// 它的快照键会落到 task-<id>-exp-<id>-main，操作员问的就是「整个任务打到哪了」。
+	runCtx = WithSideParent(runCtx, sidequestion.Parent{
+		TaskID:        taskID,
+		ExplorationID: ts.ID(),
+	})
 	_, _, err = captureRun(runCtx, opts, input,
 		func(r db.Activity) {
 			if emit != nil {
