@@ -90,3 +90,35 @@ func TestSkillsForIntentCapsAtTwo(t *testing.T) {
 		t.Fatalf("最多注入两个技能，实际 %d 个: %q", n, got)
 	}
 }
+
+// 兜底映射必须覆盖后来导入的红队技能：planner 没点名时也要能靠动作词命中。
+// 这条在导入 59 条红队技能后特别重要 —— 它们的中文触发词（域控、票据、C2、
+// 横向）在原表里一个都没有，等于导入了却永远注入不到正文。
+func TestSkillHintsCoverRedTeamSkills(t *testing.T) {
+	root := t.TempDir()
+	for _, n := range []string{
+		"exploiting-kerberoasting-with-impacket",
+		"exploiting-zerologon-vulnerability-cve-2020-1472",
+		"moving-laterally-with-netexec",
+		"building-c2-infrastructure-with-sliver-framework",
+		"relaying-ntlm-for-adcs-esc8",
+	} {
+		writeTestSkill(t, root, n, "d", "body-"+n)
+	}
+	w := &Worker{}
+	w.SetSkillDir(root)
+
+	cases := []struct{ intent, want string }{
+		{"对域内账号做 kerberoasting，拿服务票据离线爆破", "exploiting-kerberoasting-with-impacket"},
+		{"打 zerologon 拿域控", "exploiting-zerologon-vulnerability-cve-2020-1472"},
+		{"用 netexec 做横向，复用本地管理员哈希", "moving-laterally-with-netexec"},
+		{"先搭个 c2 监听器，再回连出来", "building-c2-infrastructure-with-sliver-framework"},
+		{"做 NTLM 中继打到 ADCS", "relaying-ntlm-for-adcs-esc8"},
+	}
+	for _, c := range cases {
+		got := w.skillsForIntent(intentWithSummary(c.intent))
+		if !strings.Contains(got, c.want) {
+			t.Errorf("意图 %q 应当命中 %s，实际注入: %q", c.intent, c.want, got)
+		}
+	}
+}

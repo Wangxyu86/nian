@@ -463,6 +463,7 @@ var skillHints = []struct {
 	keys  []string
 	names []string
 }{
+	// —— Web 与 API（原有）——
 	{[]string{"弱口令", "爆破", "口令", "密码", "凭据", "credential"}, []string{"credential-theft", "auth-bypass"}},
 	{[]string{"sql", "注入"}, []string{"sql-injection-exploitation"}},
 	{[]string{"xss", "跨站"}, []string{"xss-testing"}},
@@ -470,7 +471,30 @@ var skillHints = []struct {
 	{[]string{"ssrf"}, []string{"ssrf-exploitation"}},
 	{[]string{"jwt", "令牌", "oauth", "越权"}, []string{"hunt-oauth-jwt", "idor-testing"}},
 	{[]string{"提权", "sudo", "root 权限"}, []string{"linux-privilege-escalation", "windows-privilege-escalation"}},
+	// —— 域内与 Kerberos：具体关键词必须排在「内网/横向」之前，否则会被那一组抢走 ——
+	{[]string{"kerberoast", "kerberos", "票据", "as-rep", "spn"}, []string{"exploiting-kerberoasting-with-impacket", "performing-kerberoasting-attack"}},
+	{[]string{"zerologon", "cve-2020-1472"}, []string{"exploiting-zerologon-vulnerability-cve-2020-1472"}},
+	{[]string{"eternalblue", "ms17-010", "永恒之蓝"}, []string{"exploiting-ms17-010-eternalblue-vulnerability"}},
+	{[]string{"ntlm", "中继", "relay", "esc8"}, []string{"relaying-ntlm-for-adcs-esc8"}},
+	{[]string{"nopac", "cve-2021-42278"}, []string{"exploiting-nopac-cve-2021-42278-42287"}},
+	{[]string{"adcs", "证书服务", "esc1", "certipy"}, []string{"exploiting-adcs-with-certipy", "exploiting-active-directory-certificate-services-esc1"}},
+	{[]string{"delegation", "委派"}, []string{"exploiting-constrained-delegation-abuse"}},
+	{[]string{"shadow credential", "影子凭据"}, []string{"abusing-shadow-credentials-for-privesc"}},
+	{[]string{"dpapi"}, []string{"abusing-dpapi-for-credential-access"}},
+	{[]string{"lazagne"}, []string{"performing-credential-access-with-lazagne"}},
+	{[]string{"pass-the-ticket", "票据传递", "ptt"}, []string{"conducting-pass-the-ticket-attack"}},
+	{[]string{"域控", "域管理员", "active directory", "dcsync", "域信任"}, []string{"conducting-domain-persistence-with-dcsync", "performing-active-directory-penetration-test"}},
+	{[]string{"bloodhound", "域侦察", "域内侦察"}, []string{"conducting-internal-reconnaissance-with-bloodhound-ce", "performing-active-directory-bloodhound-analysis"}},
+	// —— C2 与初始访问 ——
+	{[]string{"c2", "远控", "回连", "监听器", "sliver", "havoc", "cobalt"}, []string{"building-c2-infrastructure-with-sliver-framework", "operating-sliver-c2", "building-red-team-c2-infrastructure-with-havoc"}},
+	{[]string{"redirector", "重定向"}, []string{"building-c2-redirector-infrastructure"}},
+	{[]string{"钓鱼", "phishing", "evilginx"}, []string{"performing-initial-access-with-evilginx3", "executing-phishing-simulation-campaign"}},
+	{[]string{"鱼叉", "社工", "social engineering"}, []string{"conducting-social-engineering-penetration-test", "conducting-spearphishing-simulation-campaign"}},
+	// —— 内网横向（原有，补上新手法）——
+	{[]string{"netexec", "wmiexec", "psexec"}, []string{"moving-laterally-with-netexec", "performing-lateral-movement-with-wmiexec"}},
+	{[]string{"内网穿透", "内部网络渗透"}, []string{"conducting-internal-network-penetration-test"}},
 	{[]string{"内网", "横向", "隧道", "跳板", "代理"}, []string{"internal-proxy-tunnel", "lateral-movement"}},
+	// —— 侦察（原有）——
 	{[]string{"目录", "指纹", "子域", "资产", "侦察"}, []string{"web-recon"}},
 }
 
