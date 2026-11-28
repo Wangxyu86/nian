@@ -187,9 +187,25 @@ func controlPlaneAddrs() []string {
 //
 // appAddr 是 API 服务的监听地址（如 ":8787"），dsn 是 PostgreSQL 连接串
 // （用于从中取出库的 host:port）。代理端口由 New 内部登记。
+//
+// 注意：这个包级函数只registrar地址，不清新已装好的消费者。真正的入口是
+// Server.SetControlPlane —— 它在登记完之后还会把拒绝名单刷进代理层，
+// 否则代理层的 denyList 永远是启动那一刻的快照（那时 appAddr 还没登记）。
 func SetControlPlane(appAddr, dsn string) {
 	addControlPlane(appAddr)
 	addControlPlaneFromDSN(dsn)
+}
+
+// SetControlPlane 登记平台自身监听地址，并刷新到代理层。
+//
+// 时序上必须由这里做：manager.New 里第一次 InstallScopeGate 时 appAddr 与
+// DSN 都还没登记，代理层的拒绝名单准是空的；不做这次刷新，代理层就等于没装。
+func (s *Server) SetControlPlane(appAddr, dsn string) {
+	addControlPlane(appAddr)
+	addControlPlaneFromDSN(dsn)
+	if s.m != nil {
+		s.m.InstallScopeGate()
+	}
 }
 
 // ---------- GET /api/scope/requests?status=pending ----------

@@ -542,6 +542,10 @@ func (m *Manager) InstallScopeGate() {
 		return
 	}
 	m.traffic.SetGate(m.ScopeGate)
+	// 控制平面拒绝名单也装到代理层。只靠文本层拦不住这种情况：agent 在 Bash
+	// 里写 curl -x http://127.0.0.1:8788 http://127.0.0.1:8787/... —— 命令里
+	// 出现的「目标」是代理地址本身，真正的目的地藏在后面，文本扫描看不出来。
+	m.traffic.SetDenyListeners(controlPlaneAddrs())
 }
 
 // GlobalProxy returns the configured global egress proxy URL ("" = direct).

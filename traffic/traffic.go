@@ -92,6 +92,11 @@ type Traffic struct {
 	// 按任务注入；nil 表示不判定（与关闭 RoE 的旧行为一致）。用 atomic 是为了让
 	// UI 上改完范围立刻生效，不必停代理。
 	gate atomic.Pointer[GateFunc]
+
+	// denyList 是代理层永不转发的 host:port（平台自身的控制平面）。
+	// 与 gate 的区别：gate 判「这个任务有没有权打这个目标」，denyList 判
+	// 「这个目标连碰都不该碰」——它优先于 gate，也无视凭证有无。
+	denyList atomic.Pointer[[]string]
 }
 
 // GateFunc 判定 taskID 是否有权访问 host。allow=false 时 reason 会写进 403 响应，
@@ -209,7 +214,19 @@ func (t *Traffic) SetGate(fn GateFunc) {
 // verdict 判定一次代理请求：返回 (taskID, 拒绝理由, 是否放行)。
 // 凭证缺失或解析不出 = 无归属流量（UI 重发、未绑定任务的对话），放行；
 // 解析得出但 HMAC 不匹配 = 伪造，直接拒绝。
-func (t *Traffic) verdict(h http.Header, host string) (int64, string, bool) {
+//
+// host 是裸主机名（给 gate 判授权范围用），addr 是 host:port 形态
+// （给控制平面拒绝名单用）—— 两者必须分开：同一个 127.0.0.1，端口 8100
+// 是靶标、8787 是平台自己。
+func (t *Traffic) verdict(h http.Header, host, addr string) (int64, string, bool) {
+	// 控制平面优先：平台自己的管理界面、代理这类地址，不论有没有凭证都不转发。
+	// 否则 agent 可以直接 curl -x 127.0.0.1:8788 http://127.0.0.1:8787/...
+	// 绕过文本层的授权范围检查——实测一个任务就是这样经代理访问到平台管理接口，
+	// 还把这个「开放代理」当成靶场漏洞报了（finding 194）。
+	if reason := t.denyReason(addr); reason != "" {
+		proxyauth.StripHeader(h)
+		return 0, reason, false
+	}
 	id, tok, ok := proxyauth.Parse(h.Get("Proxy-Authorization"))
 	proxyauth.StripHeader(h) // 放行与否都不能把这个头转发给目标
 	if !ok {
@@ -222,8 +239,58 @@ func (t *Traffic) verdict(h http.Header, host string) (int64, string, bool) {
 	if g == nil {
 		return id, "", true
 	}
+	// gate 用裸主机名：它判的是「这个任务有没有权打这台主机」，与端口无关。
 	reason, allow := (*g)(id, host)
 	return id, reason, allow
+}
+
+// SetDenyListeners 设置代理层永不转发的 host:port（平台自身的控制平面）。
+// 传 nil 或空切片清除。只接受带端口的项——不带端口的项无法区分
+// 「127.0.0.1:8100 是靶标」和「127.0.0.1:8787 是平台」。
+func (t *Traffic) SetDenyListeners(addrs []string) {
+	if len(addrs) == 0 {
+		t.denyList.Store(nil)
+		return
+	}
+	clean := make([]string, 0, len(addrs))
+	for _, a := range addrs {
+		a = strings.ToLower(strings.TrimSpace(a))
+		if a != "" && strings.Contains(a, ":") {
+			clean = append(clean, a)
+		}
+	}
+	if len(clean) == 0 {
+		t.denyList.Store(nil)
+		return
+	}
+	t.denyList.Store(&clean)
+}
+
+// denyReason 判断 addr（host:port）是否落在控制平面拒绝名单里。
+//
+// 严格按 host:port 比：adi 没有端口时一律不拒（宁可放过也不能误伤靶标——
+// 127.0.0.1 上既有靶场的 8100/8200，也有平台自己的 8787/8788）。
+func (t *Traffic) denyReason(addr string) string {
+	p := t.denyList.Load()
+	if p == nil {
+		return ""
+	}
+	a := strings.ToLower(strings.TrimSpace(addr))
+	if a == "" {
+		return ""
+	}
+	if i := strings.IndexAny(a, "/?#"); i >= 0 {
+		a = a[:i]
+	}
+	if !strings.Contains(a, ":") {
+		return "" // 无端口：判定不了是哪个服务，不拒
+	}
+	for _, d := range *p {
+		if a == d {
+			return "目标 " + a + " 是平台自身的控制平面，代理不转发（打它不会得分，只会把你自己正在用的平台打掉）"
+		}
+	}
+	return ""
 }
 
 // SetUpstream points every captured target request at a global egress proxy
@@ -306,7 +373,13 @@ func (s *sink) Requestheaders(f *mproxy.Flow) {
 	if host == "" && f.Request.URL.Host != "" {
 		host = hostOnly(f.Request.URL.Host)
 	}
-	taskID, reason, allow := s.t.verdict(f.Request.Header, host)
+	// addr 是 host:port 形态，给控制平面拒绝名单用。URL.Host 带端口，
+	// 但默认端口（80/443）时会为空，那种情形下没有端口可比、也不该拒。
+	addr := f.Request.URL.Host
+	if addr == "" && host != "" {
+		addr = host
+	}
+	taskID, reason, allow := s.t.verdict(f.Request.Header, host, addr)
 	if allow {
 		return
 	}
