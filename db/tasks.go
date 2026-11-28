@@ -161,11 +161,16 @@ UPDATE tasks
 // deadline (= now + timeoutSeconds). Idempotent: only stamps when first_run_at is
 // still NULL, so restarts / re-entries keep the original clock. timeoutSeconds<=0
 // leaves deadline_at NULL (不限时). Returns the resulting deadline (nil = 不限/未变).
+//
+// 同时把 created 推进到 running：之前没有任何代码给任务打 running，于是「建了
+// 就开跑」的任务在列表里一直显示未开始，直到 done/timeout 才变。只动 created，
+// 其余状态（含 ReactivateTask 已设的 running、终态）保持原样。
 func (d *DB) StampFirstRun(id int64, timeoutSeconds int) (*time.Time, error) {
 	var deadline *time.Time
 	err := d.QueryRow(`
 UPDATE tasks
    SET first_run_at = COALESCE(first_run_at, now()),
+       status       = CASE WHEN status = 'created' THEN 'running' ELSE status END,
        deadline_at  = CASE
            WHEN first_run_at IS NOT NULL THEN deadline_at            -- 已盖过章：不动
            WHEN $2 > 0 THEN now() + make_interval(secs => $2)

@@ -386,6 +386,7 @@ func (s *Server) buildPlannerWorker(prov llm.Provider, cfg agent.Config) (*agent
 	wk.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
 	wk.SetTrafficResolver(s.resolveFindingTraffic) // record-time: resolve finding steps → traffic exchange ids
 	wk.SetProjectDocsResolver(s.taskProjectDocsBlock) // inject 项目资料(授权/范围/规则) into worker SYSTEM
+	wk.SetTaskScopeResolver(s.taskScopeLines)         // 把本任务生效的授权范围写进 SYSTEM（硬边界，先于态势）
 	wk.SetMemory(memory.NewStore(filepath.Join(s.m.dir, "memory")))
 	wk.SetWebSearch(s.webSearchFor("worker"))
 	wk.SetArsenalRoot(s.arsenalRoot()) // 字典/payload/CVE 笔记目录（存在才挂工具）
@@ -395,6 +396,7 @@ func (s *Server) buildPlannerWorker(prov llm.Provider, cfg agent.Config) (*agent
 	pl.SetSteerWork(s.engine.SteerWork)               // planner steer_work → inject mid-run course-correction
 	pl.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())   // WebFetch through the recording proxy
 	pl.SetProjectDocsResolver(s.taskProjectDocsBlock) // inject 项目资料 into planner SYSTEM
+	pl.SetTaskScopeResolver(s.taskScopeLines)         // 授权范围：没有它 planner 只能从历史资产猜目标（跑偏根因）
 	pl.SetWebSearch(s.webSearchFor("planner"))
 	return pl, wk
 }

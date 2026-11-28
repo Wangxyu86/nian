@@ -59,6 +59,35 @@ ORDER BY id`, companyID)
 	return out, rows.Err()
 }
 
+// TaskScopeRaw 返回任务实际生效的授权范围原文（一行一条），供注入 agent 提示词。
+// 与 TaskScope 同源（任务级 scope_text 优先，否则公司 active 规则），但只取 Raw：
+// 提示词里要的是操作员当初写的那行字，不是归一化后的 /32。
+// 空返回 = 该任务没有声明范围（判定层会拦掉一切，见 guard 的「未配置即全拦」）。
+func (d *DB) TaskScopeRaw(taskID int64) []string {
+	rules, err := d.TaskScope(taskID)
+	if err != nil || len(rules) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(rules))
+	seen := make(map[string]bool, len(rules))
+	for _, r := range rules {
+		raw := strings.TrimSpace(r.Raw)
+		if raw == "" {
+			if r.Net != "" {
+				raw = r.Net
+			} else if r.Domain != "" {
+				raw = r.Domain
+			}
+		}
+		if raw == "" || seen[raw] {
+			continue
+		}
+		seen[raw] = true
+		out = append(out, raw)
+	}
+	return out
+}
+
 // TaskScope 返回某任务实际生效的授权范围：任务归属公司（tasks.company_id）的
 // active 规则。任务没有归属公司时返回空（→ 判定层放行，保持旧行为）。
 func (d *DB) TaskScope(taskID int64) ([]ParsedScope, error) {

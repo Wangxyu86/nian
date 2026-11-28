@@ -746,6 +746,11 @@ func (m *Manager) StampTaskFirstRun(id string) (int64, error) {
 			t.FirstRunAt = time.Now().Unix()
 		}
 		t.DeadlineAt = dlUnix
+		// 与 StampFirstRun 的 SQL 保持一致：created → running，否则前端列表会一直
+		// 把这个正在跑的任务显示成「未开始」。
+		if t.Status == "created" {
+			t.Status = "running"
+		}
 	}
 	m.mu.Unlock()
 	return dlUnix, nil

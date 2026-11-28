@@ -386,7 +386,14 @@ export default function TasksPage() {
                   <TableCell className="text-muted-foreground max-w-xs truncate">{task.goal}</TableCell>
                   <TableCell>
                     <div className="flex flex-col items-start gap-1">
-                      <StatusBadge domain="task" value={task.status} dot />
+                      {/* 暂停中的任务后端 status 仍是 running（pause 只设 paused 标记，
+                          任务本身并未结束）；直接渲染 status 会让用户以为它还在干活，
+                          所以这里优先显示 paused。 */}
+                      <StatusBadge
+                        domain="task"
+                        value={task.paused && task.status === "running" ? "paused" : task.status}
+                        dot
+                      />
                       {/* blocked = 引擎自己停的。理由必须就在列表上，不能藏在详情页里，
                           否则用户只会看到"停在那儿了"却不知道为什么。 */}
                       {task.status === "blocked" && task.status_note ? (

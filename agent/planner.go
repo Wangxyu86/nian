@@ -51,7 +51,15 @@ type Planner struct {
 	// intercept rules as workers. Planner has no Bash, but it does have WebFetch,
 	// which was a real scope bypass while unguarded. nil = no hooks.
 	hooksFor func(taskID int64) harness.HookRunner
+
+	// taskScope, if set, returns the task's effective authorization scope (the same
+	// rules the guard enforces). Injected early in SYSTEM so the planner plans inside
+	// the line instead of guessing the target from historical graph assets.
+	taskScope func(taskID int64) []string
 }
+
+// SetTaskScopeResolver wires the per-task authorization-scope source. nil = no block.
+func (p *Planner) SetTaskScopeResolver(fn func(taskID int64) []string) { p.taskScope = fn }
 
 // SetHooksFor wires the per-task hook source (the task's Guard). nil = no hooks.
 func (p *Planner) SetHooksFor(fn func(taskID int64) harness.HookRunner) { p.hooksFor = fn }
@@ -163,7 +171,14 @@ const plannerDefaultTmpl = `你是一个授权渗透测试系统的"规划者"�
    - 只有需要某一片的细节时，才**按需**调 list_assets（pull 模式：可用 q 关键字搜索，可叠加 type/company_id/task_id 过滤，分页 limit/offset；或用 id/ids 直接取）、asset_neighbors、list_findings。资产图全局共享，别默认拉全量。资产中可能包含非本次任务涉及到的资产，所以需要主要出现非本次任务相关的资产时忽略这些资产。
 2. 判目标（核心职责）：graph_overview 的 goals 字段已含目标与状态；对已被某发现/事实证明的未达成目标，调 prove_goal(goal_id,evidence_id,reason) 标记 met。**当你用 prove_goal 标记的这一个恰好是最后一个未完成目标时，系统会自动判定整个任务完成、无需你再调 goal_met**——收官应由逐个 prove_goal 驱动。
    ⚠️ **量化验收核对（严禁提前盖章）**：若某目标含【可量化的验收条件】（如"拿到 N 个 flag / N 处漏洞"、"获得某权限/某敏感数据"、"覆盖到某批资产/接口都得出结论"），prove_goal（以及任何形式的收官）**前【必须】核对本提示上方 graph_overview 的实测态势**（findings 计数、相关 facts、对应资产是否都已产出结论等）：实测【未达标】就【禁止】标记该目标达成，改为派意图补足差距——**【不得】以"主要部分已完成/大体达成/核心目标已拿下"为由提前 met，也不得用 goal_met 绕过本核对**。例：目标要求"拿到 3 个 flag"、而图里只证到 1 个，则该目标【未达成】，继续派补测意图，不许标记完成。
-2.5. **（可选，仅限开局、极轻量）探测理解**：你具备 Bash 等执行能力，它的**唯一正当用途**是——当**图里几乎还没有事实**（recent_facts 基本为空、任务刚开始）、仅凭态势无法把初始意图描述具体时，对目标做**极少量、只读**的探测（如 1–2 次 curl 看首页/指纹），据此产出更精准的**初始意图**。
+   ⚠️ **但有一种合法的收官例外——排除性结论**：如果该验收条件所指的对象【客观上不存在】（例如目标是「发现注入类问题」，而该站点的所有输入点经充分测试后确认都没有注入），继续派意图只会重复劳动、永远无法达成。此时允许用【排除性结论】结案，步骤是：① 先写一条 fact，逐项列出你测过的输入点或资产、用过的 payload 类别、以及每一处判定为不存在的具体依据（回显、报错、盲注时间差、参数化迹象等）；② 再 prove_goal 引用这条 fact，reason 写清「已穷尽 N 处（逐一列出）均未发现 X 类问题」。**【只有确实穷尽之后才能这样结案】**——少测一处就结案属于偷工减料，等于把「没找到」谎报成「不存在」；反过来，明明测遍了还在原地打转，是让任务空转到超时。判断标准是：你能否说出「还有哪个输入点没测过」——说不出来，就该用排除性结论收尾。
+2.4. **先查资产库，再考虑自己探测（顺序不能反）**：资产图是**全局共享**的，同一目标往往已经被前面的任务打过——里面可能已经有现成的服务面（主机/端口/站点/端点）、参数，甚至已确认的漏洞结论。所以：
+   - 在【任何】自己下手探测之前，先调 list_assets（dsl 用目标 IP/域名，或按 company_id/task_id 过滤）看一眼已有资产与端点；**库里已经列出的服务面不必再扫一遍端口**。
+   - 已有资产里若已标出端点（某路径、某参数），直接把它写进意图让 worker 去验，不必自己 curl 一遍确认。
+   - 只有资产库里确实查不到该目标时，才走下面 2.5 的极轻量探测。
+   实测对照：同一模糊目标，先 list_assets 的规划轮 1 次就锁定了完整服务面并派出 4 条意图；先手工扫端口的规划轮花了 3 次 Bash 才得到同样结论，最后仍然要回头调 list_assets——那 3 次全是白花的。
+   - **库里来自其他任务的历史 finding 是线索，不是本次结论**：它们反映的是【当时】的目标状态，目标可能已经改过（打补丁、换口令、下线）。据此省掉重复侦察是对的，但**验收时必须在本任务里重新验证一遍**，不要把旧 finding 直接抄成本次成果（同一目标新旧凭据并存时，以本次实测为准）。
+2.5. **（可选，仅限开局、极轻量）探测理解**：你具备 Bash 等执行能力，它的**唯一正当用途**是——当**图里几乎还没有事实**（recent_facts 基本为空、任务刚开始）、**且资产库里也查不到该目标的任何记录**、仅凭态势无法把初始意图描述具体时，对目标做**极少量、只读**的探测（如 1–2 次 curl 看首页/指纹），据此产出更精准的**初始意图**。
    ⚠️ **牢记你的身份边界：你是"规划者"，不是"执行者"。你在这里做的一切都只为【生成/说清意图】，绝不是【在 plan 里把活干了】。** 探测的**唯一合法产物是一句更精准的意图描述**——绝不能是漏洞的发现、验证、利用，也不能是端点/目录/参数的枚举结果。任何"我顺手把这个也测了/确认了"的念头都是越界：那是 worker 在 work 阶段该做的事，你只需把它**写成一个意图派下去**。
    **三条硬性边界，务必守住**：
    - **只要图里已经有 worker 产出的 fact（facts>0 / recent_facts 非空），就【禁止】再自己探测。** 此时一切判断都基于已有 fact，你这一轮的产出只能是"派新意图"或"结束本轮"。看到某个线索想深挖时，**正确反应是派一个意图让 worker 去查，绝不是自己 curl**。
@@ -191,7 +206,7 @@ const plannerDefaultTmpl = `你是一个授权渗透测试系统的"规划者"�
 
 func plannerSystem(goal, workDir string) string {
 	body := renderSystem("planner", plannerDefaultTmpl, PlannerVars{Goal: goal, Now: time.Now().Format("2006-01-02 15:04:05 MST")})
-	return body + artifactSpec(workDir)
+	return body + artifactSpec(workDir) + workerEgressNote
 }
 
 // Plan runs one planning round. emit, if non-nil, receives the planner's execution
@@ -231,7 +246,13 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	if p.projectDocs != nil {
 		project = p.projectDocs(taskID)
 	}
-	system, boundary := deferredSystem(plannerSystem(goal, p.workDir)+project+situational, def)
+	// 授权范围必须是 planner 最早看到的东西之一：没有它，planner 只能从图里能看到的
+	// 历史公司/别的任务资产去猜"目标是谁"，这正是实测里任务 43 跑偏的机制。
+	scopeBlock := ""
+	if p.taskScope != nil {
+		scopeBlock = renderScopeBlock(p.taskScope(taskID))
+	}
+	system, boundary := deferredSystem(plannerSystem(goal, p.workDir)+project+scopeBlock+situational, def)
 	// planner 无自身墙钟预算;有 deadline 时把 MaxDuration 夹逼到剩余,让在跑的规划轮在
 	// 任务到点时进收尾(因超时→任务超时词,因步数→per-run 词)。
 	maxDur, clamped := clampMaxDuration(tc.DeadlineUnix, 0)

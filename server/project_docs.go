@@ -178,6 +178,18 @@ func (s *Server) pushProjectDocsToRAG(taskID int64) {
 	}
 }
 
+// taskScopeLines returns the task's effective authorization scope as the raw lines
+// the operator typed (task-level scope_text first, else the company's active rules).
+// Wired as the planner/worker taskScope resolver so the boundary is stated in SYSTEM
+// instead of being discovered only when the guard refuses a request.
+// nil = no scope declared for this task (the guard then blocks everything).
+func (s *Server) taskScopeLines(taskID int64) []string {
+	if s.m == nil || s.m.pg == nil || taskID <= 0 {
+		return nil
+	}
+	return s.m.pg.TaskScopeRaw(taskID)
+}
+
 // taskProjectDocsBlock returns the 「项目知识」 SYSTEM block for a task — its uploaded
 // authorization/scope/scoring docs, injected verbatim (must-read) into planner/worker.
 // Empty when the task has none. Wired as the agents' projectDocs resolver.

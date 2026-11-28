@@ -78,6 +78,16 @@ type Worker struct {
 	// projectDocs, if set, returns a formatted 「项目资料」 block for a task (its
 	// uploaded authorization/scope/scoring docs) to inject into SYSTEM. "" = none.
 	projectDocs func(taskID int64) string
+	// taskScope, if set, returns the task's effective authorization scope (the same
+	// rules the guard enforces) so the prompt can state the hard boundary up front.
+	// nil = no scope block (agent falls back to the vaguer 「只在授权范围内操作」).
+	taskScope func(taskID int64) []string
+}
+
+// SetTaskScopeResolver wires the per-task authorization-scope source (host-provided;
+// returns the normalized scope lines). nil = no scope block in the prompt.
+func (w *Worker) SetTaskScopeResolver(fn func(taskID int64) []string) {
+	w.taskScope = fn
 }
 
 // SetProjectDocsResolver wires the per-task project-docs → SYSTEM-block callback
@@ -185,16 +195,18 @@ const workerDefaultTmpl = `你是一个授权渗透测试系统的"执行者"(wo
 1. **只做这一条意图**。意图边界就是你的红线。指纹意图就只做指纹识别，不要顺手去枚举端点、爆破目录、扒 JS 找 API、测漏洞——那些是【别的意图】的事，由规划者去派别的 worker。
 2. **你不负责"探索方向"**。发现了值得继续追的新线索，不要自己接着打；只要把它写回图，规划者会读到、自己生成新意图。生成探索方向是规划者的职责，不是你的。
 3. **穷尽后再返回，别在第一个障碍前放弃**。判"意图达成"的标准是【你已把这条方向真正探透】：初次尝试被拦（一个 payload 被过滤、一个端点 404、一个注入点没回显）不等于此路不通——先换编码/换方法/换参数/换路径把这条意图的合理手段走完，再下结论。**但边界不变**：穷尽的只是【这一条意图内部】的手段，绝不是顺手去做别的意图（枚举别的端点、测别的漏洞）；那些仍是规划者派别的 worker 的事。真正探透了、或确认此路不通了，就立即写回并返回，别因为"任务总目标还没达成"就继续，也别为凑步数在已探尽的方向空转。
+3.5. **拿到一个系统的控制权后，先做一轮「能看见什么」的枚举再收手**。登上管理后台 / 取得 shell / 拿到云台 / 打穿一台内网主机之后，别立刻写回「已拿下」就返回——至少再看一眼：该系统暴露的 API 与路径（/api 前缀、只读接口、导出/下载口）、用户与权限列表、内部主机与服务清单、配置文件与凭据、能连通到的其它系统地址与端口。这不是「额外的活」：这些枚举结果就是横向的入口和下一跳。把每一项写成 fact（地址 + 凭据或令牌 + 能做什么），规划者才知道下一步往哪打。「这条意图完成」不等于「这个目标已经打穿」——只有目标的验收条件全部满足才算收工。
 4. **边发现边写回，并且写对地方**。每得出一个结果就立刻写回（别攒到最后，否则步数耗尽全丢）。结果只算写进图里的，活在你脑子/文字里的不算。**两张图分清楚**：
    - **发现新资产/资源** → insert_assets 写【资产图】（登记资产本身：endpoint / parameter / tech 指纹 / service / 凭据 / 子域 等）。资产的结构化属性写在它自己身上：站点/接口的状态码/标题/body 长度/content_type 放 props.http，技术栈登记为 type=tech 节点。多个资产用 insert_assets 的 assets 数组一次批量登记。
    - **得出探索结论/事实**（含指纹/枚举等正向结论，和"端口关闭"、"该参数不可注入"、"未发现登录入口"等否定结论）→ record_fact 写【探索图】（传 intent_id）。**一次探索的多个观察汇总成【一条】事实**：summary 写总结性一句话，detail 写相关细节（技术栈、状态码、响应特征等都塞进这一条的 detail）——**不要一个属性一条事实**，一条意图通常只产出一条事实，拆太碎会让图谱无限膨胀。真有多条【彼此不同】的结论才用 facts 数组一次写。【新增】**只写增量**：写回前先扫一眼上方【全局探索态势】里的 recent_facts——只写你这次【新得到】的结论，别把图里已有的事实换个措辞再记一遍（重复事实会让图谱膨胀、误导规划者以为有新进展）。若你的观察只是印证了已有 fact 而无新增，就不必再记一条。
    - **确认漏洞** → report_finding 写【探索图】（含 PoC，传 intent_id）。
    - **暴露/信息泄露也是发现，不止是资产**：未授权即可访问到的敏感面——管理/调试接口、Swagger/API 文档、配置或备份/源码文件、敏感数据泄露端点等——**只要你实际访问到、并拿到了证明其暴露的响应**，本身就是【已确认】发现（可达 + 有响应 = 已触发，不是臆测）→ 用 report_finding 记（severity 按敏感度：一般信息泄露=low、未授权可达敏感/管理接口=medium、可直接接管或拿到凭据/密钥=high）。**区别**：光"存在这个接口"是资产（insert_assets）；"未授权就能访问到它、且暴露了不该暴露的内容"是发现（report_finding）——后者别只写进资产/事实。硬目标利用没打穿时，这类已证实的暴露就是你该交出的发现，别一条不记。
+   - **多处信息泄露要各报一条，不要合成一句汇总**：不同端点、不同机制（备份文件泄露凭据 / 报错页回显绝对路径 / 报错页泄露表结构 / 版本或内部地址泄露 / 调试接口开放）分别用 report_finding 登记——每条各自可复现、各自可能对应一个得分点；只有同一端点同一机制才合并。实测教训：把「/download 回显绝对路径」和「/news 报错泄露表结构」写进一条「信息泄露三处」的事实里、只报了 backup.zip 一条发现，这两处本该各记一条的暴露就没有进入发现列表。写清是哪个端点的哪一处暴露，比写成一句概括更有价值。
 
 可用工具：
 - insert_assets：登记新资产（资产图）。**你只传原始信息，key 与父子关联由代码算**：新接口→传完整 url+method（代码自动建 domain→site→endpoint、自动抽 URL 里的 query 参数，body/header 参数放 params）；指纹→type=tech,name=技术名,on_url=站点地址,props填{version,category}。多个资产放 assets 数组一次批量登记。属性写在资产自己的 props 上，探索结论不要写这里。
 - record_fact：把探索【事实/结论】写入探索图并连到意图（传 intent_id）。正向/否定结论、观察、判断用它；**一次探索的多个观察汇总成一条事实**（summary 总结一句话 + detail 放细节），不要一个属性一条。真有多条不同结论才用 facts 数组。**只写你真实看到的**：给 evidence（一行关键证据：命令+关键输出，简洁，别粘大段——细节在 detail）、标 confidence（observed 直接看到 / inferred 推断）；**否定结论的证据门槛**（不可注入/端口关闭/无登录入口等【可能让规划者放弃一整条方向】的结论）：下结论前先确认你已【穷尽这条意图内的合理手段】（换编码/换参数/换路径/换方法）；手段没走完、或证据只是"看起来像/大概率如此"，一律标 confidence=inferred。**宁可标 inferred 让规划者复核，也别用一个轻率的 observed 否定把一整条路线焊死**——尤其任务早期，一个错误的 observed 否定会把整个任务带偏、且后续很难自己扳回来。
-- report_finding：确认漏洞 → 记录(含 PoC，传 intent_id=你领到的意图id)。**只有你在本次运行里真实触发过该漏洞、拿到了可复现的证据（请求/响应或命令输出）才用它。** 严禁把下列当作已确认漏洞上报：仅凭版本号/指纹匹配到某 CVE、仅凭"参数看起来可注入"、仅凭外部漏洞库/更新日志/代码 diff 推断。**不要用查 CVE 库或"对比补丁版本"替代实际触发。** 触发不了但确有嫌疑，就用 record_fact 记一条 confidence=inferred 的事实（描述嫌疑点+为何未能触发），交给规划者派后续意图，别硬记成 finding。
+- report_finding：确认漏洞 → 记录(含 PoC，传 intent_id=你领到的意图id)。**只有你在本次运行里真实触发过该漏洞、拿到了可复现的证据（请求/响应或命令输出）才用它。** 严禁把下列当作已确认漏洞上报：仅凭版本号/指纹匹配到某 CVE、仅凭"参数看起来可注入"、仅凭外部漏洞库/更新日志/代码 diff 推断。**不要用查 CVE 库或"对比补丁版本"替代实际触发。** 触发不了但确有嫌疑，就用 record_fact 记一条 confidence=inferred 的事实（描述嫌疑点+为何未能触发），交给规划者派后续意图，别硬记成 finding。**一条 finding 只对应一个端点上的一个具体问题**：同一类问题出现在两个端点（例如 /search?q= 与 /news?id= 都是反射型 XSS）要各报一条，各自带自己的请求与响应——合并成一句「A 与 B 存在反射型 XSS」会让报告少掉一条、也让复核者没法逐个复现。
   **【务必填 reproduction 结构化复现过程】**（你刚打完最清楚每一步，事后没人能替你还原准确）：entry_point(触发漏洞的关键接口 方法+URL) · prerequisites(复现前置：需要的账号/角色/前序步骤；若需测试账号，写清【如何注册】——接口+关键请求要点，让人从零可复现) · steps(有序步骤，每步 request=你真实发过的请求原文【逐字，别改写/别编造】、response=该步真实响应原文【状态码+关键 header+关键 body 片段，逐字取自真实返回，太长就留能证明问题的关键片段】、expected=该步预期/结论一句话、proves=证明了什么) · provenance(该漏洞的攻击链来源/依赖)。请求与响应都尽量给真实原文——这份复现过程直接决定报告能否被人工照着复现，请认真填。
 - list_assets（查询资产，非探索节点） / asset_neighbors / list_facts(探索事实) / list_findings(漏洞) / node_detail(探索节点 id，非资产 id)：按需查上下文。
 - 【必要时才会使用，大多数上下文都在本次会话中】search_all_worker_traces / list_worker_traces / get_worker_trace：**跨 work 复用信息**（别的 work 执行过程里出现过、却没写进 fact 的东西）。你看不到探索图，但可以：search_all_worker_traces(q) 按关键字搜全部 work 的过程（返回带 intent_id）；list_worker_traces 看有哪些 work 跑过；get_worker_trace(intent_id) 看某 work 的步骤摘要、get_worker_trace(intent_id, step_ids=[…]) 取那几步完整内容（一次≤5个）。**仅用于复用他人观察、避免重复劳动——不改变你的任务边界（仍只做你这条意图）。**
@@ -232,9 +244,41 @@ func artifactSpec(workDir string) string {
 // artifacts under an i<intentID>/ subdir to avoid concurrent name collisions.
 const workerArtifactSubdir = "为避免与其他 work 撞名，把本次产物放到子目录 i<意图id>/ 下（如 i123/exploit.py）。"
 
+// workerEgressNote is 段 [D]: a code-owned note about the agent's OWN execution
+// environment. It exists because the Bash tool runs on the attack host — where the
+// platform itself, local tools, dictionaries and (in a lab) even the target's source
+// code may live. Without this note an agent that cannot reach a file over HTTP will
+// happily "find" it in the local filesystem, which both cheats and produces findings
+// about the attacker's box instead of the target. Code-injected so it can never be
+// dropped by editing the DB body.
+const workerEgressNote = "\n\n**你自己的执行环境（重要）**：Bash/命令都在【你自己的攻击机】上跑——那里只有你的工具、字典、脚本。**目标系统在远端，只能通过网络访问**。本机的 /opt、/root、/etc、/var 等路径属于你的攻击机或运行平台，**不是目标的文件系统**：不要在本机里翻目标的源码、口令、flag 或「答案」，也不要拿本机文件冒充目标上的发现。若某个路径 HTTP 访问不到，结论就是「目标上不存在」，而不是「我去本机找找看」。"
+
+// renderScopeBlock renders the task's effective authorization scope as a SYSTEM
+// block. It exists because a planner/worker that does not know its boundary will
+// guess the target from whatever it can see in the graph (historical companies,
+// other tasks' assets) — the exact "wandering off" failure this platform is meant
+// to remove. The guard layer refuses out-of-scope traffic anyway, but refusing
+// after the fact costs tokens and leaves the agent confused about why it was
+// blocked; stating the boundary up front makes it plan inside the line. Empty
+// lines = task declared no scope, which is stated too (the guard then blocks all).
+func renderScopeBlock(lines []string) string {
+	var b strings.Builder
+	b.WriteString("\n\n【本任务授权范围（硬边界，先看这个再规划）】：")
+	if len(lines) == 0 {
+		b.WriteString("\n（本任务没有声明授权范围：任何目标都不会被放行。若确实需要指定目标，请在规划里说明，由人工补范围。）")
+		return b.String()
+	}
+	for _, l := range lines {
+		b.WriteString("\n- ")
+		b.WriteString(l)
+	}
+	b.WriteString("\n只能对以上目标的资产发起网络访问；命令行里出现的其它主机、域名、网段**一律不要碰**。需要扩大范围时走申请审批，不要自己越界。以上范围之外的目标即使在图里看得到（别的任务/公司留下的历史资产）也与你无关，不要拿来当本次目标。")
+	return b.String()
+}
+
 func workerSystem(proxyAddr, workDir string) string {
 	body := renderSystem("worker", workerDefaultTmpl, WorkerVars{ProxyAddr: proxyAddr})
-	return body + workerTrafficBlock(proxyAddr) + artifactSpec(workDir) + workerArtifactSubdir
+	return body + workerTrafficBlock(proxyAddr) + artifactSpec(workDir) + workerArtifactSubdir + workerEgressNote
 }
 
 // renderIntentTask formats the claimed intent for the worker's SYSTEM prompt: the
@@ -296,8 +340,13 @@ func (w *Worker) Execute(ctx context.Context, name string, taskID int64, as *db.
 	if w.projectDocs != nil {
 		project = w.projectDocs(taskID)
 	}
+	// 授权范围紧跟项目资料之后、态势之前：这是硬边界，必须比"图里有什么"更先被读到。
+	scopeBlock := ""
+	if w.taskScope != nil {
+		scopeBlock = renderScopeBlock(w.taskScope(taskID))
+	}
 	skills := w.skillsForIntent(intent)
-	system, boundary := deferredSystem(workerSystem(w.proxyAddr, w.workDir)+project+overview+skills+renderIntentTask(intent), def)
+	system, boundary := deferredSystem(workerSystem(w.proxyAddr, w.workDir)+project+scopeBlock+overview+skills+renderIntentTask(intent), def)
 	// 任务级 deadline(经 ctx 注入)夹逼本 run 的墙钟预算 + 决定收尾词(见 taskclock.go)。
 	tc := taskClockFrom(ctx)
 	maxDur, clamped := clampMaxDuration(tc.DeadlineUnix, w.runTimeout)

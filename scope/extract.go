@@ -13,7 +13,11 @@ import (
 // 兜底），也不要把「报告正文里提到的域名」当成攻击目标——历史上拦截规则
 // 就因为对 Write 工具的正文做正则匹配而产生大量误报。
 var (
-	reURL     = regexp.MustCompile(`(?i)\bhttps?://[^\s'"<>()\[\]{}|;,*]+`)
+	// reURL 的字符类里额外排除 $ ` { } \\ —— 它们是 shell 变量、命令替换、花括号展开、
+	// 转义的起始符。实测踩过：`curl "http://127.0.0.1:8811$p"` 若把 $p 一起吞进 URL，
+	// host 会变成非法的 `127.0.0.1:8811$p`，于是**范围内**的合法命令被误拦。
+	// 误拦比漏判严重得多：漏判还有代理层兜底，误拦会直接把 worker 的活路堵死。
+	reURL     = regexp.MustCompile("(?i)\\bhttps?://[^\\s'\"<>()\\[\\]{}|;,*$`\\\\]+")
 	reIPv4    = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}(?:/\d{1,2})?\b`)
 	reHostArg = regexp.MustCompile(`(?i)(?:^|[\s=])(?:--?(?:host|hosts|target|targets|url|uri|domain|domain-list|u|H)=?)([a-z0-9._:-]+)`)
 	reDomain  = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,24})\b`)
@@ -84,6 +88,14 @@ var ignoredSuffixes = []string{
 	"google.com", "googleapis.com", "gstatic.com", "microsoft.com", "windowsupdate.com",
 	"openai.com", "anthropic.com", "volces.com", "aliyuncs.com",
 	"github.com", "githubusercontent.com", "gitlab.com", "gitee.com", "bitbucket.org",
+	// 标准命名空间 / 规范文档 / 许可证 URL：agent 写 SVG、SOAP、plist、JSON Schema
+	// 或引用 RFC 时必然出现这些域，它们不是「被攻击资产」。实测触发：worker 上传
+	// 含 xmlns="http://www.w3.org/2000/svg" 的 SVG，再去 curl 自己的上传物，
+	// 整条命令被 scope 拦死（目标 w3.org 不在授权范围内）。
+	"w3.org", "w3c.org", "xmlsoap.org", "oasis-open.org", "iso.org",
+	"ietf.org", "rfc-editor.org", "opensource.org", "apache.org",
+	"creativecommons.org", "json-schema.org", "schema.org", "xmlsoft.org",
+	"apple.com", "gnu.org", "unicode.org", "iana.org",
 }
 
 func ignoredHost(host string) bool {
@@ -124,11 +136,38 @@ func IsInfrastructure(t Target) bool {
 	return ignoredHost(t.Value)
 }
 
+// reNsAttr 命中 XML/SVG 的命名空间声明与 schema 位置：这些属性值是规范 URI，
+// 不是要访问的主机。必须整段剥掉再抽目标，否则 agent 上传含 xmlns 的 SVG 后
+// 连「curl 自己的上传物」都会被判成越界访问 w3.org。
+var reNsAttr = regexp.MustCompile(`(?i)(xmlns(:\w+)?|xsi:schemaLocation|schemaLocation|xml:base)\s*=\s*("[^"]*"|'[^']*')`)
+
+// reDoctype 命中 <!DOCTYPE ...> 声明（其中常含规范 DTD 的 URL）。
+var reDoctype = regexp.MustCompile(`(?is)<!DOCTYPE[^>]*>`)
+
+// stripSpecURLs 剥掉规范声明后再抽目标：这类 URL 只出现在语法位置，永远不该
+// 参与授权范围判定。
+func stripSpecURLs(text string) string {
+	if !strings.Contains(text, "<") && !strings.Contains(strings.ToLower(text), "xmlns") {
+		return text
+	}
+	text = reDoctype.ReplaceAllString(text, " ")
+	return reNsAttr.ReplaceAllString(text, " ")
+}
+
+// MaxTargets 是一次提取的目标上限。一条命令里塞几百个 URL（批量扫描脚本、
+// 字典文件被内联进命令行）时，全量提取会让审计日志爆炸、也让「这条命令能不能跑」
+// 的判断变慢。截断的代价是漏判尾部目标 —— 漏判还有代理层兜底，可以接受。
+const MaxTargets = 64
+
 // Targets 从一段命令文本中提取目标（域名/IP/CIDR），去重并按出现顺序返回。
 func Targets(text string) []Target {
+	text = stripSpecURLs(text)
 	seen := map[string]bool{}
 	var out []Target
 	add := func(t Target) {
+		if len(out) >= MaxTargets {
+			return
+		}
 		k := t.Kind + "|" + t.Value
 		if seen[k] {
 			return

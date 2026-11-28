@@ -2,6 +2,7 @@ package scope
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -105,6 +106,41 @@ func TestTargetsExtraction(t *testing.T) {
 		}
 		if !found {
 			t.Errorf("Targets(%q) 未提取到 %s=%s，实际: %+v", c.text, c.kind, c.val, got)
+		}
+	}
+}
+
+func TestTargetsIgnoresSpecURLs(t *testing.T) {
+	// XML/SVG 命名空间、DOCTYPE、schemaLocation 里的 URL 是语法的一部分，
+	// 不是「要访问的主机」。实测触发：worker 上传含 xmlns="http://www.w3.org/2000/svg"
+	// 的 SVG，然后 curl 自己的上传物，整条命令被 scope 判成越界访问 w3.org 拦死。
+	cases := []string{
+		`echo '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>' > a.svg`,
+		`cat a.svg`,
+		`echo '<?xml version="1.0"?><!DOCTYPE r SYSTEM "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd"><r/>'`,
+		`curl -s http://127.0.0.1:8200/api/admin/stats`,
+		`soap='<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"/>'`,
+	}
+	for _, c := range cases {
+		got := Targets(c)
+		for _, tg := range got {
+			if strings.Contains(tg.Value, "w3.org") || strings.Contains(tg.Value, "xmlsoap.org") {
+				t.Errorf("Targets(%q) 把规范命名空间当成目标了: %+v", c, tg)
+			}
+		}
+		// 含真实目标时仍然要抽出来
+		if strings.Contains(c, "127.0.0.1:8200") {
+			if len(got) == 0 {
+				t.Errorf("Targets(%q) 漏掉了真实目标 127.0.0.1", c)
+			}
+		}
+	}
+	// 真正的 w3.org 访问仍被识别（只是被基础设施白名单放行），这里只验提取未失效
+	if got := Targets("curl -s https://w3.org/2000/svg"); len(got) != 0 {
+		for _, tg := range got {
+			if !IsInfrastructure(tg) {
+				t.Errorf("w3.org 应被识别为基础设施: %+v", tg)
+			}
 		}
 	}
 }
@@ -274,5 +310,26 @@ func TestSingleLabelRule(t *testing.T) {
 	// 裸 TLD 仍必须被拒。
 	if _, err := ParseRule("com"); err == nil {
 		t.Fatal("com 是裸 TLD，应报错")
+	}
+}
+
+// shell 展开符不能跟着 URL 一起被当成目标。
+//
+// 实测踩过：`curl "http://127.0.0.1:8811$p"` 若把 $p 吞进 URL，host 会变成非法的
+// `127.0.0.1:8811$p`，于是**授权范围内**的合法命令被误拦。误拦比漏判严重得多 ——
+// 漏判还有代理层兜底，误拦直接把 worker 的活路堵死。
+func TestTargetsStripsShellExpansion(t *testing.T) {
+	cases := []string{
+		"curl \"http://127.0.0.1:8811$p\"",
+		"curl http://127.0.0.1:8811$(id)",
+		"curl http://127.0.0.1:8811`id`",
+		"curl http://127.0.0.1:8811/${path}",
+	}
+	for _, cmd := range cases {
+		for _, tg := range Targets(cmd) {
+			if strings.ContainsAny(tg.Value, "$`{}") {
+				t.Errorf("%q 提取出带 shell 展开符的目标 %q", cmd, tg.Value)
+			}
+		}
 	}
 }

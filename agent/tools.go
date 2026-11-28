@@ -661,6 +661,21 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 				Reproduction                           json.RawMessage   `json:"reproduction"`
 			}
 			_ = json.Unmarshal(in, &a)
+			// report_finding 只登记【一条具体漏洞】。实测有 worker 把整份「渗透测试最终成果
+			// 汇总」当成 finding 上报（vulnclass 写成「成果汇总（后台权限获取与凭证明文泄露）」），
+			// 污染 findings 表、让"发现数"虚增，报告里还会多出一条不是漏洞的条目。
+			if looksLikeSummaryNotVuln(a.VulnClass, a.Summary) {
+				return actool.Errorf("report_finding 只用来登记一条可复现的具体漏洞，不能用来写任务总结或成果汇总。请改用 record_fact 记录结论（记录这次拿到了什么权限、凭证、资产）；如果这条确实是某个具体漏洞，请把 vulnclass 填成具体漏洞类型，例如「路径遍历/任意文件读取」。"), nil
+			}
+			// evidence 必须能自证：实测历史 finding #87 的证据是空字符串，事后完全
+			// 无法核对这个结论是怎么得来的。verify 只校验 prove_goal 的 reason 长度、
+			// 不校验 finding 自身的证据，所以空证据会一路入库。
+			if strings.TrimSpace(a.Evidence) == "" {
+				return actool.Errorf("report_finding 必须带 evidence：写清「跑了什么命令 + 关键的那一两行输出」，否则这条发现事后无法核对。请补上证据后重新上报。"), nil
+			}
+			if rs := []rune(strings.TrimSpace(a.Evidence)); len(rs) < 20 {
+				return actool.Errorf(fmt.Sprintf("evidence 太短（只有 %d 字），至少要能看出你请求了什么、服务端回了什么。例如「GET /download?file=../../app/app.py → 200，响应首行 import os」。", len(rs))), nil
+			}
 			payload := map[string]any{"vulnclass": a.VulnClass, "severity": a.Severity, "summary": a.Summary,
 				"evidence": map[string]any{"by": t.worker, "poc": a.Evidence}}
 			repro := a.Reproduction
@@ -685,24 +700,26 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 			dupNote := ""       // 判重命中时的提示语
 			if t.ts != nil {
 				var err error
-				id, err = t.ts.AddNode(db.KindFinding, payload, 9, "confirmed", t.worker, anchors)
-				if err != nil {
-					return actool.Errorf(err.Error()), nil
-				}
-				if intent := pid(a.IntentID); intent > 0 {
-					_ = t.ts.Link(intent, db.RelYields, id) // chain: intent -> finding
-				}
-				// 同一个漏洞可能被不同 worker 各报一次（实测 lab2 的 JWT 弱密钥就被两个
-				// worker 各记了一条 finding）。命中已有记录时不再新建：把这次证据追加
-				// 到原记录上 —— 既不虚增"发现数"，也不丢掉这次真正拿到的证据。
+				// 先判重、再建节点：命中时不建新的 finding 节点。
+				// 早期实现是先 AddNode 再判重，节点已经建出来才发现重复，于是图里留下
+				// 一个没有对应 findings 记录的孤儿节点 —— 规划者会把它当成又一条独立
+				// 发现（实测任务 48 的 135/136 就是同一个 POST /upload 洞报了两遍）。
 				if dupID, dup, derr := t.ts.DB().FindDuplicateFinding(t.taskID, a.VulnClass, a.Summary); derr == nil && dup {
-					_ = t.ts.DB().AppendFindingEvidence(dupID, a.Evidence)
+					extra := a.Evidence
 					if len(repro) > 2 {
-						_ = t.ts.SetFindingReproduction(id, repro)
+						extra += "\n\n复现步骤：" + string(repro)
 					}
+					_ = t.ts.DB().AppendFindingEvidence(dupID, extra)
 					findingID = dupID
 					dupNote = fmt.Sprintf("\n注意：这个漏洞之前已经记录过（finding %d），本次证据已追加到那条记录上，没有重复登记。要声称评分项就直接带 score_key 再调一次即可。", dupID)
 				} else {
+					id, err = t.ts.AddNode(db.KindFinding, payload, 9, "confirmed", t.worker, anchors)
+					if err != nil {
+						return actool.Errorf(err.Error()), nil
+					}
+					if intent := pid(a.IntentID); intent > 0 {
+						_ = t.ts.Link(intent, db.RelYields, id) // chain: intent -> finding
+					}
 					fid, _ := t.ts.AddStandaloneFinding(t.taskID, id, a.VulnClass, a.Severity, a.Summary, a.Evidence, t.worker, anchors)
 					if len(repro) > 2 { // 就地记录的结构化复现过程(agent 测完即填,请求逐字真实)
 						_ = t.ts.SetFindingReproduction(id, repro)
@@ -712,12 +729,12 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 					if fid > 0 {
 						findingID = fid
 					}
+					t.writes.Findings++ // 只有真新建了记录才计数；判重命中那条已在前面计过
 				}
 			} else {
 				// conversation context: no exploration store available, cannot record finding
 				return actool.Errorf("report_finding 需要任务上下文（exploration store 未初始化）"), nil
 			}
-			t.writes.Findings++
 			// 评分项：agent 声称取得某个得分点即计入"参考得分"（用户要求评分只作参考、
 			// 不做人工复核）。但证据仍然过校验：必须是真的 finding，配了 target_hint 的
 			// 条目还要求证据来自那台机器 —— 所以模型依旧不能凭空报分。
@@ -739,7 +756,12 @@ func (t *ToolSet) addFinding() actool.CoreTool {
 				// 事后让人工去几十条评分项里翻，正是最该被自动化掉的那部分。
 				claimNote = t.suggestScoreKeys(a.Summary, a.Evidence, anchors)
 			}
-			return actool.Text(fmt.Sprintf("finding recorded: %d%s%s", id, dupNote, claimNote)), nil
+			// 判重命中时没有新节点可引用，把 finding id 当成返回的句柄。
+			ref := id
+			if ref == 0 {
+				ref = findingID
+			}
+			return actool.Text(fmt.Sprintf("finding recorded: %d%s%s", ref, dupNote, claimNote)), nil
 		})
 }
 
@@ -1239,4 +1261,40 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 		// 知识库：规划时检索评分规则/目标/通用方法论以校准探索意图。
 		t.searchKnowledge(), t.listKnowledgeCategories(),
 	}
+}
+
+// looksLikeSummaryNotVuln 判断一条 report_finding 是不是被当成「任务总结」在写。
+//
+// 实测：有 worker 把整份「渗透测试最终成果汇总（落盘 /opt/antifox/data/report.md）」
+// 当 finding 上报，vulnclass 写成「成果汇总（后台权限获取与凭证明文泄露）」。它不是
+// 一条可复现的漏洞，进了 findings 表就会污染报告、虚增发现数。
+//
+// 判据要尽量窄，避免误杀真漏洞：vulnclass 里出现总结类措辞，且【没有任何具体漏洞
+// 类型词】时才拒。像「委托摘要泄露」这种带"泄露"的正常漏洞会被放行。
+func looksLikeSummaryNotVuln(vulnclass, summary string) bool {
+	vc := strings.ToLower(strings.TrimSpace(vulnclass))
+	if vc == "" {
+		return false
+	}
+	summaryWords := []string{"成果汇总", "最终成果", "最终报告", "渗透测试最终", "攻击链总结", "测试总结", "汇报材料", "总结报告", "总体成果"}
+	hasSummaryWord := false
+	for _, w := range summaryWords {
+		if strings.Contains(vc, w) || strings.Contains(summary, w) {
+			hasSummaryWord = true
+			break
+		}
+	}
+	if !hasSummaryWord {
+		return false
+	}
+	vulnWords := []string{"注入", "遍历", "读取", "上传", "下载", "泄露", "暴露", "绕过", "越权", "弱口令",
+		"弱密码", "默认口令", "xss", "ssrf", "csrf", "idor", "rce", "xxe", "反序列化",
+		"injection", "traversal", "upload", "leak", "exposure", "bypass", "privilege", "credential",
+		"misconfig", "配置错误", "敏感信息", "未授权", "拒绝服务", "重放", "文件包含", "竞态"}
+	for _, w := range vulnWords {
+		if strings.Contains(vc, w) {
+			return false // vulnclass 里有具体漏洞词，放行
+		}
+	}
+	return true
 }
