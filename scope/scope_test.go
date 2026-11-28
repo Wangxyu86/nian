@@ -2,6 +2,7 @@ package scope
 
 import (
 	"encoding/json"
+	"net"
 	"strings"
 	"testing"
 )
@@ -330,6 +331,96 @@ func TestTargetsStripsShellExpansion(t *testing.T) {
 			if strings.ContainsAny(tg.Value, "$`{}") {
 				t.Errorf("%q 提取出带 shell 展开符的目标 %q", cmd, tg.Value)
 			}
+		}
+	}
+}
+// TestControlPlaneDenied 验证平台自身的监听端口在授权范围内也一律拒绝。
+//
+// 实测背景（任务 62）：scope 只写 127.0.0.1，而平台的应用/代理/数据库全在
+// 127.0.0.1 上，worker 于是去爆破 127.0.0.1:5432 —— 那是平台自己的库。
+// 授权范围的意思是"客户允许你打哪些资产"，不包括我们的攻击机。
+func TestControlPlaneDenied(t *testing.T) {
+	rules := []Rule{{Kind: KindIP, Net: mustCIDR(t, "127.0.0.1/32"), Raw: "127.0.0.1"}}
+	c := New(rules)
+	c.SetDenyListeners([]string{"127.0.0.1:5432", "127.0.0.1:8787", "127.0.0.1:8788"})
+
+	denied := []Target{
+		{Kind: KindIP, Value: "127.0.0.1", Raw: "127.0.0.1:5432"},
+		{Kind: KindIP, Value: "127.0.0.1", Raw: "psql postgres://127.0.0.1:5432/antifox"},
+		{Kind: KindIP, Value: "127.0.0.1", Raw: "nmap -p 5432 127.0.0.1"},
+		{Kind: KindIP, Value: "127.0.0.1", Raw: "curl http://127.0.0.1:8787/api/health"},
+	}
+	for _, tg := range denied {
+		if d := c.Check(tg); d.Allow {
+			t.Errorf("控制平面端口应被拒绝，实际放行: raw=%q rule=%q", tg.Raw, d.Rule)
+		}
+	}
+
+	// 不是控制平面端口的目标照常放行（范围覆盖它）。
+	allowed := []Target{
+		{Kind: KindIP, Value: "127.0.0.1", Raw: "http://127.0.0.1:8100/"},
+		{Kind: KindIP, Value: "127.0.0.1", Raw: "nmap -p 8200 127.0.0.1"},
+	}
+	for _, tg := range allowed {
+		if d := c.Check(tg); !d.Allow {
+			t.Errorf("非控制平面端口不该被拒绝: raw=%q reason=%q", tg.Raw, d.Reason)
+		}
+	}
+}
+
+// TestControlPlanePortNotPrefixMatched 验证端口匹配不是前缀匹配。
+//
+// 54320 是合法的应用端口，不能因为前缀是 5432 就被当成 PG。直接
+// strings.Contains 会误杀这一类目标。
+func TestControlPlanePortNotPrefixMatched(t *testing.T) {
+	rules := []Rule{{Kind: KindIP, Net: mustCIDR(t, "127.0.0.1/32"), Raw: "127.0.0.1"}}
+	c := New(rules)
+	c.SetDenyListeners([]string{"127.0.0.1:5432"})
+	tg := Target{Kind: KindIP, Value: "127.0.0.1", Raw: "http://127.0.0.1:54320/"}
+	if d := c.Check(tg); !d.Allow {
+		t.Errorf(":54320 不该被 :5432 的规则误伤，reason=%q", d.Reason)
+	}
+}
+
+func mustCIDR(t *testing.T, s string) *net.IPNet {
+	t.Helper()
+	_, n, err := net.ParseCIDR(s)
+	if err != nil {
+		t.Fatalf("bad cidr %q: %v", s, err)
+	}
+	return n
+}
+
+// TestDenyControlPlaneText 验证整段文本级别的控制平面检查。
+//
+// Targets() 提取出的 Raw 只有 IP、不含端口，而 worker 常把攻击脚本写进
+// heredoc（connect(host='127.0.0.1', port=5432)）或用 -p 把端口放前面。
+// 实测任务 63 就是这样绕过端口检查、真去爆了平台自己的库。
+func TestDenyControlPlaneText(t *testing.T) {
+	rules := []Rule{{Kind: KindIP, Net: mustCIDR(t, "127.0.0.1/32"), Raw: "127.0.0.1"}}
+	c := New(rules)
+	c.SetDenyListeners([]string{"127.0.0.1:5432", "127.0.0.1:8787"})
+
+	denied := []string{
+		"cat > a.py <<'EOF'\nimport psycopg2\npsycopg2.connect(host='127.0.0.1', port=5432)\nEOF",
+		"nmap -p 5432 127.0.0.1",
+		"psql -h 127.0.0.1 -p 5432 -U postgres",
+		"curl http://127.0.0.1:8787/api/health",
+	}
+	for _, s := range denied {
+		if r := c.DenyControlPlane(s); r == "" {
+			t.Errorf("应被控制平面拦下: %q", s)
+		}
+	}
+
+	allowed := []string{
+		"curl http://127.0.0.1:8100/",
+		"curl http://127.0.0.1:54320/",
+		"nmap -p 8200 127.0.0.1",
+	}
+	for _, s := range allowed {
+		if r := c.DenyControlPlane(s); r != "" {
+			t.Errorf("不该被控制平面拦下: %q -> %s", s, r)
 		}
 	}
 }

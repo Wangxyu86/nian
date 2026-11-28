@@ -58,6 +58,17 @@ type Checker struct {
 	// agent 跑 dig/nslookup/route 时命令行里必然出现它们，那不是攻击目标，
 	// 拦下来只会让模型反复改写法、白烧 token（实测任务 39 就这样被拦了两次）。
 	infra map[string]bool
+	// deny 是「平台自身的控制平面监听地址」，键形如 127.0.0.1:5432。
+	//
+	// 为什么必须在规则命中之前拦：控制平面就挂在攻击机的回环上。scope 里
+	// 写 127.0.0.1（或真实 HW 里写 10.0.0.0/8）时，规则匹配是"通过"的，
+	// agent 于是把平台自己的应用、代理、数据库当成合法目标。实测任务 62：
+	// worker 写了个 psycopg2 脚本去爆破 127.0.0.1:5432/5435 两处 PostgreSQL，
+	// 而那正是平台自己的库——一旦得手，它就能读到全部任务的发现与凭据。
+	//
+	// 授权范围的意义是「客户授权你打哪些资产」，客户不会授权你打你的
+	// 攻击机本身。所以这一类目标不受任何规则放行。
+	deny map[string]bool
 }
 
 // New 用一组规则构造 Checker。规则为空 → 未启用（全部放行）。
@@ -92,6 +103,104 @@ func (c *Checker) isInfraHost(t Target) bool {
 	return c.infra[strings.ToLower(strings.TrimSpace(t.Value))]
 }
 
+// SetDenyListeners 登记平台自身的控制平面监听地址（如 127.0.0.1:5432）。
+// 这些地址永远拒绝，优先级高于任何授权规则。
+func (c *Checker) SetDenyListeners(addrs []string) {
+	if c == nil || len(addrs) == 0 {
+		return
+	}
+	m := make(map[string]bool, len(addrs))
+	for _, a := range addrs {
+		s := strings.ToLower(strings.TrimSpace(a))
+		if s == "" || !strings.Contains(s, ":") {
+			continue
+		}
+		m[s] = true
+	}
+	if len(m) > 0 {
+		c.deny = m
+	}
+}
+
+// controlPlaneReason 报告目标是否指向平台控制平面；是则返回可读的原因。
+func (c *Checker) controlPlaneReason(t Target) string {
+	if c == nil || len(c.deny) == 0 {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSpace(t.Value))
+	if host == "" {
+		return ""
+	}
+	for key := range c.deny {
+		h, p, ok := strings.Cut(key, ":")
+		if !ok || h != host {
+			continue
+		}
+		// 端口只要在原文里以"独立数字"形式出现过就算：
+		// `:5432`、`-p 5432`、`--port=5432` 都算，`54320` 不算。
+		if hasPortToken(t.Raw, p) {
+			return "目标端口 " + p + " 属于平台自身的控制平面（" + key + "）"
+		}
+	}
+	return ""
+}
+
+// DenyControlPlane 在整段文本里查平台控制平面（host 与端口同时出现即拒）。
+//
+// 为什么不只看 Target：worker 常常把攻击脚本写进文件再执行（heredoc 里
+// connect(host='127.0.0.1', port=5432)），或者用 -p/--port 把端口放在目标
+// 前面，这些情形下 Targets 提取出的 Raw 只有 IP、不含端口，端口检查会漏。
+// 整段文本一起看就都覆盖了：写脚本那一步会被拦下，脚本根本没机会落盘。
+func (c *Checker) DenyControlPlane(text string) string {
+	if c == nil || len(c.deny) == 0 || text == "" {
+		return ""
+	}
+	lower := strings.ToLower(text)
+	for key := range c.deny {
+		h, p, ok := strings.Cut(key, ":")
+		if !ok || h == "" || p == "" {
+			continue
+		}
+		if !strings.Contains(lower, h) {
+			continue
+		}
+		if hasPortToken(lower, p) {
+			return "目标 " + key + " 是平台自身的控制平面"
+		}
+	}
+	return ""
+}
+
+// hasPortToken 判断 s 里是否以独立数字的形式出现过 port。
+//
+// 不能直接 strings.Contains：`5432` 是 `54320` 的前缀，直接包含判断会把
+// 别的端口误判成控制平面。
+func hasPortToken(s, port string) bool {
+	if s == "" || port == "" {
+		return false
+	}
+	for i := 0; ; {
+		j := strings.Index(s[i:], port)
+		if j < 0 {
+			return false
+		}
+		j += i
+		var before, after byte = ' ', ' '
+		if j > 0 {
+			before = s[j-1]
+		}
+		if k := j + len(port); k < len(s) {
+			after = s[k]
+		}
+		if !isDigitByte(before) && !isDigitByte(after) {
+			return true
+		}
+		i = j + len(port)
+	}
+}
+
+func isDigitByte(b byte) bool { return b >= '0' && b <= '9' }
+
 // Enabled 报告是否启用了强制判定。
 func (c *Checker) Enabled() bool { return c != nil && c.enabled }
 
@@ -107,6 +216,11 @@ func (c *Checker) Rules() []Rule {
 func (c *Checker) Check(t Target) Decision {
 	if !c.Enabled() {
 		return Decision{Allow: true, Rule: "scope-disabled"}
+	}
+	// 控制平面优先于规则：范围里就算写了 127.0.0.1 或整个内网段，
+	// 平台自己的监听端口也不允许被攻击（否则 agent 会去爆破平台库）。
+	if reason := c.controlPlaneReason(t); reason != "" {
+		return Decision{Allow: false, Reason: reason}
 	}
 	for _, r := range c.rules {
 		if matchRule(r, t) {

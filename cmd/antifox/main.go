@@ -107,6 +107,9 @@ func run() int {
 	}
 	log.Printf("[config] skill 目录: %s", skillDir)
 	srv := server.New(ctx, mgr, skillDir, *dataDir)
+	// 控制平面登记：API 端口与 PG 的 host:port 都要标成「平台自身」，
+	// 让范围判定义无反顾地拒绝它们（代理端口在 New 内部登记）。
+	server.SetControlPlane(*addr, os.Getenv("ANTIFOX_PG_DSN"))
 	httpSrv := &http.Server{
 		Addr:              *addr,
 		Handler:           srv.Handler(),

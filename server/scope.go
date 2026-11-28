@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -69,6 +70,9 @@ func (c *scopeCache) get() *scope.Checker {
 	}
 	c.cur = scope.New(rules)
 	c.cur.SetInfraHosts(localInfraHosts())
+	// 平台自身的监听端口永远不放行，即使范围里写了 127.0.0.1 —— 客户授权的是
+	// 他的资产，不是我们的攻击机。实测任务 62 因缺这一条去爆破了平台自己的库。
+	c.cur.SetDenyListeners(controlPlaneAddrs())
 	c.at = time.Now()
 	return c.cur
 }
@@ -104,7 +108,92 @@ func localInfraHosts() []string {
 	return out
 }
 
+// ---------- 控制平面：平台自身的监听地址 ----------
+//
+// 这些地址在范围判定里是无条件拒绝的，理由见 scope.Checker.deny 的注释。
+// 实测任务 62：scope 只写了 127.0.0.1，而平台的应用、代理、数据库全在
+// 127.0.0.1 上，worker 于是写脚本去爆破 127.0.0.1:5432 —— 那是平台自己的库。
+//
+// 登记时机：main 启动时登记 API 端口，New 里登记代理端口与 PG 端口，
+// 都发生在开始接请求之前，所以这里允许在启动阶段无锁追加。
+
+var (
+	ctrlMu   sync.RWMutex
+	ctrlAddr []string
+)
+
+// addControlPlane 登记一个 host:port（幂等）。
+func addControlPlane(addr string) {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(addr))
+	if err != nil {
+		s := strings.TrimSpace(addr)
+		if strings.HasPrefix(s, ":") {
+			host, port = "", s[1:]
+		} else {
+			return
+		}
+	}
+	if port == "" {
+		return
+	}
+	host = strings.Trim(host, "[]")
+	var hosts []string
+	switch host {
+	case "", "0.0.0.0", "::":
+		// 监听通配地址：agent 从本机访问时用的就是回环。
+		hosts = []string{"127.0.0.1", "::1"}
+	default:
+		hosts = []string{host}
+	}
+	ctrlMu.Lock()
+	for _, h := range hosts {
+		key := net.JoinHostPort(h, port)
+		dup := false
+		for _, e := range ctrlAddr {
+			if e == key {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			ctrlAddr = append(ctrlAddr, key)
+		}
+	}
+	ctrlMu.Unlock()
+}
+
+// addControlPlaneFromDSN 从 PostgreSQL DSN 里取出 host:port 并登记。
+func addControlPlaneFromDSN(dsn string) {
+	u, err := url.Parse(strings.TrimSpace(dsn))
+	if err != nil || u.Host == "" {
+		return
+	}
+	addControlPlane(u.Host)
+}
+
+// controlPlaneAddrs 返回当前登记的控制平面地址快照。
+func controlPlaneAddrs() []string {
+	ctrlMu.RLock()
+	defer ctrlMu.RUnlock()
+	if len(ctrlAddr) == 0 {
+		return nil
+	}
+	out := make([]string, len(ctrlAddr))
+	copy(out, ctrlAddr)
+	return out
+}
+
+// SetControlPlane 登记平台自身监听地址。供 cmd 层在启动时调用。
+//
+// appAddr 是 API 服务的监听地址（如 ":8787"），dsn 是 PostgreSQL 连接串
+// （用于从中取出库的 host:port）。代理端口由 New 内部登记。
+func SetControlPlane(appAddr, dsn string) {
+	addControlPlane(appAddr)
+	addControlPlaneFromDSN(dsn)
+}
+
 // ---------- GET /api/scope/requests?status=pending ----------
+
 
 func (s *Server) listScopeRequests(w http.ResponseWriter, r *http.Request) {
 	status := r.URL.Query().Get("status")

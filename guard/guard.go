@@ -134,6 +134,23 @@ func (g *Guard) checkScope(ev hook.Event) (hook.Result, bool) {
 		return hook.Result{}, true
 	}
 	targets := scope.FromToolInput(ev.ToolName, ev.Input)
+	// 即使没提取到常规目标，也要查控制平面：目标可能藏在 heredoc 写的脚本里、
+	// 或端口放在目标前面（-p 5432 127.0.0.1），这时 Targets 只拿到 IP。
+	if reason := ck.DenyControlPlane(string(ev.Input)); reason != "" {
+		msg := fmt.Sprintf(
+			"【平台管控 · 控制平面保护】%s，此操作由平台禁止。\n"+
+				"平台自身（管理界面、记录代理、它的数据库）在每一台攻击机上都和靶标同处一个网段，"+
+				"有的还就在 127.0.0.1 上。打它不会得分，只会把你自己正在用的平台打掉——"+
+				"任务会中断、已取得的战果会丢，事后也无法复现。\n"+
+				"要求：\n"+
+				"1) 把这类端口从目标清单里排除，继续打任务声明的靶标；\n"+
+				"2) 不要试图换端口写法、换脚本语言或换工具再试一次，平台拦的是「对这些端口动手」；\n"+
+				"3) 如果确有正当理由需要验证某个服务，先确认它不属于平台自身（不是你在用的那个库/面板）。",
+			reason)
+		g.auditScope(ev.ToolName, nil, "deny", reason, reason)
+		g.record(ev.ToolName, "block", msg, "")
+		return hook.Result{Decision: "block", Message: msg}, false
+	}
 	if len(targets) == 0 {
 		return hook.Result{}, true
 	}

@@ -141,6 +141,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string) *Serv
 		profAgents: map[int64]*profBundle{}, profChatAgents: map[int64]*agent.ChatAgent{}, reportJobs: map[string]*reportJob{},
 		enrichJobs: map[int64]*enrichJob{}, provCache: map[int64]llm.Provider{}}
 	s.loginLimiter = newLoginLimiter()
+	// 控制平面登记：记录代理也是平台自身的进程。它和 API 端口一样，绝不能
+	// 被当成本次渗透的合法目标（详见 scope.go 里 ctrlAddr 的说明）。
+	addControlPlane(m.ProxyAddr())
 	s.llmHealth = newLLMHealthRegistry(m.pg) // process-wide LLM circuit breaker (restores cooling windows)
 	s.applyRetryPolicy()                     // 把「重试与退避」里配的熔断参数推给 Registry
 	// 旁路提问（/btw）：订阅 agent 侧发布的上下文快照并异步落库。
