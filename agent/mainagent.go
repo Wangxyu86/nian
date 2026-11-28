@@ -120,6 +120,7 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, as *db.AssetStore, t
 		TavilySearchAPIKey: m.webSearch.TavilyKey,
 		WebSearchProxy:     m.webSearch.Proxy,
 		BashEnv:           proxyEnv(proxy, m.proxyCACert), // Bash 子命令默认走代理+信任 CA
+		BashRunAs:         sandboxUser,
 		MaxTurns:          m.maxTurns,                           // 0 = unlimited (configurable in agent management)
 		Compaction:        compactionConfig(m.window),           // long chats stay within the window
 		Todos:             actool.NewTodoStore(),                // 会话级临时待办（TodoWrite），纯规划用，退出即丢

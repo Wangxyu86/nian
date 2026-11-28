@@ -145,6 +145,11 @@ type Options struct {
 	// e.g. to route child-command HTTP through a proxy and trust its CA.
 	BashEnv []string
 
+	// BashRunAs 是 Bash 子进程要切换到的用户名。空 = 不改变身份（默认）。
+	// 让 agent 的日常命令以普通用户跑、读不到平台自己的数据目录；需要提权
+	// 的动作显式走 sudo。仅在 Unix 生效，见 tool.applyRunAs。
+	BashRunAs string
+
 	// Transcript, when non-nil, persists the conversation to an append-only
 	// JSONL log so the session can be resumed (see Session.Resume). Subagents
 	// write their own sidechain files under the same store.
@@ -474,6 +479,7 @@ func (s *Session) Prompt(ctx context.Context, input string) iter.Seq2[harness.Ev
 		MaxToolOutputChars: s.opts.MaxToolOutputChars,
 		Tasks:              s.tasks,
 		BashEnv:            s.opts.BashEnv,
+		BashRunAs:          s.opts.BashRunAs,
 		PermissionMode:     s.opts.PermissionMode,
 		Allowed:            s.opts.AllowedTools,
 		Disallowed:         s.opts.DisallowedTools,

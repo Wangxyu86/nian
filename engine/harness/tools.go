@@ -73,6 +73,7 @@ func (l *loop) execOne(use llm.ContentBlock, emitProgress func(tool.ProgressInfo
 		MaxOutputChars: l.in.MaxToolOutputChars,
 		Tasks:          l.in.Tasks,
 		Env:            l.in.BashEnv,
+		RunAs:          l.in.BashRunAs,
 	}
 	res, err := t.Call(l.ctx, input, tc)
 	if err != nil {

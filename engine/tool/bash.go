@@ -102,7 +102,7 @@ func runBash(ctx context.Context, input json.RawMessage, tc *ToolContext) (Resul
 // runBashManaged runs the command through the task manager, supporting explicit
 // background launch and timeout auto-backgrounding.
 func runBashManaged(ctx context.Context, tc *ToolContext, command string, timeout time.Duration, explicitBG bool) (Result, error) {
-	spec := SpawnSpec{Command: command, Kind: KindBash, WorkingDir: tc.WorkingDir, Description: short(command), Env: tc.Env}
+	spec := SpawnSpec{Command: command, Kind: KindBash, WorkingDir: tc.WorkingDir, Description: short(command), Env: tc.Env, RunAs: tc.RunAs}
 
 	if explicitBG {
 		t, err := tc.Tasks.Spawn(spec)
@@ -162,6 +162,9 @@ func runBashSync(ctx context.Context, tc *ToolContext, command string, timeout t
 		cmd.Dir = tc.WorkingDir
 		if env := withEnv(tc.Env); env != nil {
 			cmd.Env = env
+		}
+		if err := applyRunAs(cmd, tc.RunAs); err != nil {
+			return Errorf("Error: " + err.Error()), nil
 		}
 	}
 	var buf bytes.Buffer

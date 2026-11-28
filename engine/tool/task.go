@@ -131,6 +131,10 @@ type SpawnSpec struct {
 	// Env holds extra "KEY=VALUE" entries layered onto the process environment for
 	// this command (see ToolContext.Env). Empty = inherit unchanged.
 	Env []string
+	// RunAs 是这个子进程要切换到的用户名（Unix 下走 setuid/setgid）。
+	// 空 = 不改变身份，以平台进程自己的用户运行（默认行为）。
+	// 见 applyRunAs 的注释：这是为了不让 agent 读到平台自己的数据目录。
+	RunAs string
 }
 
 // withEnv returns the current process environment extended with extra
@@ -236,6 +240,13 @@ func (m *Manager) Spawn(spec SpawnSpec) (*Task, error) {
 	cmd.Stdout = f
 	cmd.Stderr = f
 	setDetached(cmd)
+	// 在 setDetached 之后设置，因为它会先建 SysProcAttr（Setsid），
+	// 这里只往里补 Credential，不会覆盖它。
+	if err := applyRunAs(cmd, spec.RunAs); err != nil {
+		_ = f.Close()
+		_ = os.Remove(outPath)
+		return nil, err
+	}
 
 	if err := cmd.Start(); err != nil {
 		_ = f.Close()

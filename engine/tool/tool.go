@@ -38,6 +38,14 @@ type ToolContext struct {
 	// unchanged. Used e.g. to route child-command HTTP through a proxy + trust a
 	// CA, without affecting the agent's own process.
 	Env []string
+	// RunAs 是 Bash 子进程要切换到的用户名。空 = 不改变身份（默认）。
+	//
+	// 存在的理由：agent 的 Bash 默认以平台进程的身份（通常 root）跑，于是
+	// 它能读平台自己的数据目录——别的任务留下的战果、完整对话记录、进程
+	// 环境里的数据库口令。HW 场景下不同客户的任务互不可见是底线。改权限
+	// 挡不住（root 能读一切），所以让日常命令以普通用户跑、提权动作显式
+	// 走 sudo。仅在 Unix 生效，见 applyRunAs。
+	RunAs string
 }
 
 func (tc *ToolContext) progress(msg string) {

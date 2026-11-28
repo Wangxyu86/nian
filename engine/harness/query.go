@@ -70,6 +70,11 @@ type QueryInput struct {
 	// environments (foreground + background). Empty = inherit unchanged.
 	BashEnv []string
 
+	// BashRunAs 是 Bash 子进程要切换到的用户名。空 = 不改变身份（默认）。
+	// 用于让 agent 的日常命令以普通用户跑、读不到平台自己的数据目录；
+	// 仅在 Unix 生效。见 tool.applyRunAs 的注释。
+	BashRunAs string
+
 	// Permission policy.
 	PermissionMode     permission.Mode
 	PermissionModeFunc func() permission.Mode
