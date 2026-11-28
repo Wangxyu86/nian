@@ -16,6 +16,13 @@ func TestNormVulnClassAliases(t *testing.T) {
 		{"弱口令 / 使用泄露凭据登录导致管理后台接管", "weak_credentials"},
 		{"未授权敏感文件泄露导致弱口令凭证获取管理员后台权限（认证绕过/越权访问 /admin）", "weak_credentials"},
 		{"Weak/Default Credentials (internal OA admin login)", "weak_credentials"},
+		// 关键词只在括号里：去括号后只剩「认证缺陷」，必须回退到整串再匹配
+		// （真实触发场景，#52 的 149 与 151 因此被重复登记成两条）
+		{"认证缺陷（弱口令/默认管理员口令导致后台接管）", "weak_credentials"},
+		{"管理员权限获取 / 明文凭据泄露导致后台接管", "weak_credentials"},
+		// 英文措辞的信息泄露
+		{"Information Disclosure", "unauth_access"},
+		{"信息泄露（未授权敏感数据/凭据泄露）", "unauth_access"},
 		// 其余常见类
 		{"反射型 XSS", "xss"},
 		{"SQL 注入", "sqli"},

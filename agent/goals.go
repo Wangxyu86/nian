@@ -73,6 +73,20 @@ func DecomposeGoals(ctx context.Context, c Config, goalText, desc string, emit f
 		Permissions: func(context.Context, json.RawMessage, acperm.Context) acperm.Decision { return acperm.Allowed() },
 		Run: func(_ context.Context, in json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
 			_ = json.Unmarshal(in, &out)
+			// 给每个目标补上「排除条款」。原因：像「找到并利用 X」这类目标，一旦 X 客观上
+			// 不存在，planner 就永远不敢 prove_goal，只能一直派意图空转到超时。任务 52 的
+			// 注入类目标因此烧掉 200 万 token 仍 open；而措辞里带「若未取得…给出排除结论」
+			// 的管理员目标同时段正常 met —— 差别只在这一句。补上后「测透了但确实没有」这条
+			// 合法收尾路径对每个目标都成立，不必依赖 LLM 记得写。
+			for i := range out.Goals {
+				t := strings.TrimSpace(out.Goals[i].Text)
+				if t == "" {
+					continue
+				}
+				if !strings.Contains(t, "排除") && !strings.Contains(t, "不存在") && !strings.Contains(t, "若未") {
+					out.Goals[i].Text = t + "（若该问题经充分测试确认不存在，须给出逐项列明测试面的排除结论）"
+				}
+			}
 			captured = true
 			return actool.Text("ok"), nil
 		},

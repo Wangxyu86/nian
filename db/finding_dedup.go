@@ -19,35 +19,53 @@ var vulnClassAliases = []struct {
 	subs []string
 }{
 	{"path_traversal", []string{"路径遍历", "目录遍历", "任意文件读取", "任意文件读", "path_traversal", "path traversal", "directory traversal", "lfi", "local file inclusion"}},
-	{"weak_credentials", []string{"弱口令", "弱密码", "默认口令", "默认密码", "弱凭据", "weak credential", "weak password", "weak-password", "default credential", "default password", "hardcoded credential", "硬编码凭据"}},
+	// unauth_access 排在 weak_credentials 之前：「信息泄露（…凭据泄露）」这种分类是信息泄露大类，
+	// 不是弱口令；而「弱口令 / 使用泄露凭据登录…」不含「信息泄露」，仍会落到 weak_credentials。
+	{"unauth_access", []string{"未授权访问", "未授权可达", "未授权信息", "unauthorized access", "broken access control", "unauthenticated information", "信息泄露", "信息暴露", "信息泄露导致", "information disclosure", "information exposure"}},
+	{"weak_credentials", []string{"弱口令", "弱密码", "默认口令", "默认密码", "弱凭据", "weak credential", "weak password", "weak-password", "default credential", "default password", "hardcoded credential", "硬编码凭据", "凭据泄露", "凭据窃取", "明文凭据", "credential leak", "credential exposure", "后台接管", "admin takeover"}},
 	{"xss", []string{"xss", "跨站脚本", "reflected xss", "stored xss", "反射型", "存储型"}},
 	{"sqli", []string{"sql 注入", "sql注入", "sqli", "sql injection", "sql 报错注入", "盲注"}},
 	{"file_upload", []string{"任意文件上传", "文件上传", "unrestricted file upload", "arbitrary file upload"}},
-	{"unauth_access", []string{"未授权访问", "未授权可达", "未授权信息", "unauthorized access", "broken access control", "unauthenticated information", "信息泄露", "信息暴露", "信息泄露导致"}},
 	{"idor", []string{"idor", "不安全的直接对象引用"}},
 	{"jwt", []string{"jwt 弱密钥", "jwt弱密钥", "jwt secret", "jwt 密钥"}},
 	{"ssrf", []string{"ssrf", "服务端请求伪造"}},
 	{"rce", []string{"os 命令注入", "os命令注入", "命令注入", "command injection", "远程命令执行", "代码执行", "rce"}},
 }
 
-// normVulnClass 把漏洞分类归一化，用于判重：
-//   - 去掉括号里的英文注释（如 "JWT弱密钥/令牌可伪造导致权限提升 (Broken Authentication)"）
-//   - 合并空白、转小写
-//   - 命中同义词表时收敛到规范 key（中英文混写、措辞不同的同一个洞才能认出来）
+// normVulnClass 把漏洞分类归一化，用于判重。
+//
+// 匹配顺序上有两个坑（都实测踩过）：
+//  1. 括号里常是英文同义注释（「JWT弱密钥/令牌可伪造导致权限提升 (Broken Authentication)」），
+//     所以先去括号再比。
+//  2. 但有些分类的**关键词只在括号里**：「认证缺陷（弱口令/默认管理员口令导致后台接管）」
+//     去掉括号只剩「认证缺陷」，无论如何都对不上「弱口令」，于是与
+//     「管理员权限获取 / 明文凭据泄露导致后台接管」判成两个不同的洞——实测任务 52
+//     的 149/151 就是这么重复登记的。所以去括号形态匹配不到时，再拿整串匹配一次。
 func normVulnClass(s string) string {
-	if i := strings.IndexByte(s, '('); i > 0 {
-		s = s[:i]
+	plain := s
+	if i := strings.IndexByte(plain, '('); i > 0 {
+		plain = plain[:i]
 	}
-	s = strings.ToLower(strings.TrimSpace(s))
-	s = strings.Join(strings.Fields(s), " ")
-	for _, a := range vulnClassAliases {
-		for _, sub := range a.subs {
-			if strings.Contains(s, sub) {
-				return a.key
+	var cands []string
+	for _, c := range []string{plain, s} {
+		c = strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(c))), " ")
+		if c != "" {
+			cands = append(cands, c)
+		}
+	}
+	for _, c := range cands {
+		for _, a := range vulnClassAliases {
+			for _, sub := range a.subs {
+				if strings.Contains(c, sub) {
+					return a.key
+				}
 			}
 		}
 	}
-	return s
+	if len(cands) == 0 {
+		return ""
+	}
+	return cands[0]
 }
 
 // pathInText 抓摘要里提到的具体路径（/download、/search?q=、/admin 之类）。
