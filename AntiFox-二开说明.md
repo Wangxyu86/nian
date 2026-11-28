@@ -227,6 +227,47 @@ thinking: Now full scan excluding 5432.
 
 拦截消息里特意写了「打它不会得分，只会把你自己正在用的平台打掉——任务会中断、已取得的战果会丢，事后也无法复现」，就是防它绕。
 
+### 3.10 平台自身：四层防护
+
+3.9 堵的是「打」，但一个会自己写脚本、自己换工具的 agent 有四种方式绕到平台身上。**根问题是同一个：平台的攻击面与靶标的攻击面在同一台机器上重叠。**
+
+| 层 | 代码位置 | 管什么 | 缺了会怎样 |
+|---|---|---|---|
+| 一、命令层 | `guard.checkScope` → `scope.Checker.DenyControlPlane` | 别**打** | agent 写 psycopg2 脚本爆破自己的库 |
+| 二、代理层 | `traffic.Traffic.denyReason` | 别**绕过** | `curl -x 127.0.0.1:8788 http://127.0.0.1:8787/api/...`——命令里的「目标」是代理地址，真目的地藏在后面，文本层看不出来 |
+| 三、上报层 | `agent.looksLikeInfraFinding` | 别**误报** | 把自己探到的代理端口写成「开放正向代理」漏洞，污染战果、白算分 |
+| 四、执行层 | `engine/tool/applyRunAs` | 别**看到** | agent 以 root 读 `transcripts/`（别的任务的完整对话）、`reports/`、`/proc/<pid>/environ` 里的库口令 |
+
+**第二层为什么不能省。** `traffic.verdict` 原本是「没有 `Proxy-Authorization` 头就放行」——这是为界面重发留的口子。实测 `curl -x http://127.0.0.1:8788 http://127.0.0.1:8787/api/health` 返回 `200 {"ok":true,"version":"dev"}`：**命令层看到的目标是代理地址 8788（合法），真正的目的地 8787 只是一串路径**。修法是给 `Traffic` 加一份独立的 `denyList`，按 `host:port` 全等拦截，优先于 scope gate 且无视凭证。踩过两个坑：`URL.Hostname()` 会丢端口（必须传 `URL.Host`）；`manager.New()` 里第一次装 gate 时控制平面地址还没登记，得由 `Server.SetControlPlane` 登记完再刷新一次。
+
+**第三层故意收窄。** `looksLikeInfraFinding` 要求**线索词与地址同时命中**才拒：线索词（「开放代理」「控制平面」「管理接口」「antifox」等 16 个）只在 `vulnclass + summary` 里找，只出现地址不拒。否则一条真漏洞的证据里恰好贴了句 `curl -x http://127.0.0.1:8788 ...`（它探过、发现被拦），就会被误杀。
+
+**第四层是执行层降权。** agent 的 Bash 以独立系统用户运行，不是 root：
+
+| 环境变量 | 作用 | 留空的后果 |
+|---|---|---|
+| `ANTIFOX_SANDBOX_USER` | 统一的低权用户（如 `pentester`） | 以 root 跑，与历史行为一致 |
+| `ANTIFOX_SANDBOX_USER_PREFIX` | **每任务一个用户**（`antf-67`） | 所有任务共用 `pentester`，分不出是哪个任务的 |
+
+建用户失败是**报错停下**而不是静默退回 root——「配错了却以为生效，比没配更危险」。
+
+配套的文件权限（`labs/harden-data.sh`，幂等）：`data/` 是 `1777 + sticky` 外加 **default ACL `u::rwx,g::---,o::---`**（两条缺一不可，只给 1777 的话 `mkdir` 出来是 755，别人照样能读）；`transcripts`/`reports`/`scope`/`traffic` 是 `root:root 700`；`skills`/`arsenal` 755 可读。
+
+**实测（任务 66 / 67）**：
+
+```
+$ id
+uid=999(antf-67) gid=984(antf-67) 组=984(antf-67)
+
+$ cd /opt/antifox/data/transcripts
+bash: cd: /opt/antifox/data/transcripts: Permission denied
+→ agent 自己分析出：mode 0700 root:root, we are antf-67, not owner
+```
+
+写文件、记事实、`prove_goal` 全部正常，任务照常 `done`——降权不影响干活。
+
+**这一层的局限，说清楚**：`data/` 是 1777，agent 能 `ls` 看到有几百个任务目录名（但每个都进不去，不暴露内容）；系统用户会随任务累积，需要运维定期清理（删用户可能影响正在跑的任务，所以没做自动清理）。
+
 ## 四、快速开始
 
 

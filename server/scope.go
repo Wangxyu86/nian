@@ -172,6 +172,23 @@ func addControlPlaneFromDSN(dsn string) {
 	addControlPlane(u.Host)
 }
 
+// addControlPlaneFromEnv 登记环境变量里额外声明的控制平面地址。
+//
+// 有些部署会在同一台机器上跑多个实例（对比基线、验收环境、临时起的第二个库），
+// 它们的端口不在本进程的 addr / proxy / DSN 里，自动登记不到。不给一个显式
+// 的口子，agent 就会把这些实例当成靶场的一部分去打 —— 实测出现过任务去打同一台
+// 机器上另一个平台实例的管理口和记录代理，还把它的特征当成了靶场的技术栈。
+//
+// 格式：ANTIFOX_CONTROL_PLANE="127.0.0.1:8795,127.0.0.1:8796"（逗号、分号或空白分隔）。
+// 只接受带端口的项，规则与 addControlPlane 一致。
+func addControlPlaneFromEnv() {
+	for _, item := range strings.FieldsFunc(os.Getenv("ANTIFOX_CONTROL_PLANE"), func(r rune) bool {
+		return r == ',' || r == ';' || r == ' ' || r == '\n' || r == '\t' || r == '\r'
+	}) {
+		addControlPlane(item)
+	}
+}
+
 // controlPlaneAddrs 返回当前登记的控制平面地址快照。
 func controlPlaneAddrs() []string {
 	ctrlMu.RLock()
@@ -195,6 +212,7 @@ func controlPlaneAddrs() []string {
 func SetControlPlane(appAddr, dsn string) {
 	addControlPlane(appAddr)
 	addControlPlaneFromDSN(dsn)
+	addControlPlaneFromEnv()
 }
 
 // SetControlPlane 登记平台自身监听地址，并刷新到代理层。
@@ -204,6 +222,7 @@ func SetControlPlane(appAddr, dsn string) {
 func (s *Server) SetControlPlane(appAddr, dsn string) {
 	addControlPlane(appAddr)
 	addControlPlaneFromDSN(dsn)
+	addControlPlaneFromEnv()
 	if s.m != nil {
 		s.m.InstallScopeGate()
 	}

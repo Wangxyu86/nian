@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
 
 import { LanguageSwitcher } from "@/app/(main)/_components/sidebar/language-switcher";
-import { AntifoxLogo } from "@/components/antifox-logo";
+import { NianLogo } from "@/components/nian-logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -68,7 +68,7 @@ export default function SetupPage() {
           <div className="absolute size-80 rounded-full border border-primary-foreground/10" />
           <div className="absolute size-60 rounded-full border border-primary-foreground/15" />
           <div className="absolute size-40 rounded-full border border-primary-foreground/20" />
-          <AntifoxLogo className="relative size-40 drop-shadow-xl" />
+          <NianLogo className="relative size-40 drop-shadow-xl" />
         </div>
       </div>
 

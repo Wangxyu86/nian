@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="念">
+  <defs>
+    <linearGradient id="nbg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#070d17"/>
+      <stop offset="100%" stop-color="#1b2738"/>
+    </linearGradient>
+    <linearGradient id="nring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="100%" stop-color="#0ea5e9"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 底：深色圆角方，比纯黑更沉一点，和平台暗色主题同调 -->
+  <rect x="2" y="2" width="124" height="124" rx="30" fill="url(#nbg)"/>
+
+  <!-- 环：右上留一道缺口。授权范围是有边界的，而且随时可以被停下 -->
+  <circle cx="64" cy="64" r="46" fill="none" stroke="url(#nring)" stroke-width="3"
+          stroke-dasharray="252 37" stroke-linecap="round"
+          transform="rotate(-58 64 64)" opacity="0.85"/>
+
+  <!-- 念：今在上、心在下。字重 600 让它在小尺寸下也不散 -->
+  <text x="64" y="89" text-anchor="middle"
+        font-family="'PingFang SC','Microsoft YaHei','Noto Sans CJK SC','Source Han Sans SC','Hiragino Sans GB',sans-serif"
+        font-size="66" font-weight="600" fill="#e6edf6">念</text>
+
+  <!-- 那一「念」：右上角一个亮点，与环的缺口呼应 -->
+  <circle cx="101" cy="26" r="7" fill="#22d3ee"/>
+</svg>

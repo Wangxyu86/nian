@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 
 import { useTranslation } from "react-i18next";
 
-import { AntifoxLogo } from "@/components/antifox-logo";
+import { NianLogo } from "@/components/nian-logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -56,7 +56,7 @@ export default function ForceChangePasswordPage() {
     <div className="flex min-h-dvh items-center justify-center bg-background p-8">
       <div className="w-full max-w-md space-y-8">
         <div className="space-y-4 text-center">
-          <AntifoxLogo className="mx-auto size-16" />
+          <NianLogo className="mx-auto size-16" />
           <div className="space-y-1.5">
             <h2 className="text-2xl font-medium tracking-tight">{t("forceChangePassword.title")}</h2>
             <p className="text-muted-foreground">{t("forceChangePassword.desc")}</p>

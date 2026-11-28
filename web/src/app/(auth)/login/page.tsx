@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { useTranslation } from "react-i18next";
 
 import { LanguageSwitcher } from "@/app/(main)/_components/sidebar/language-switcher";
-import { AntifoxLogo } from "@/components/antifox-logo";
+import { NianLogo } from "@/components/nian-logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -67,7 +67,7 @@ export default function LoginPage() {
         {/* 暗色渐变遮罩：保证 logo/文字清晰可读，并统一到品牌深蓝 */}
         <div className="absolute inset-0 bg-gradient-to-br from-[#0A1126]/90 via-[#0A1126]/55 to-[#0A1126]/90" />
         <div className="relative z-10 flex flex-col items-center gap-5 text-white">
-          <AntifoxLogo className="size-24 drop-shadow-xl" />
+          <NianLogo className="size-24 drop-shadow-xl" />
           <div className="space-y-1.5">
             <div className="text-4xl font-bold tracking-tight">
               Anti<span className="bg-gradient-to-r from-[#4F6BF6] to-[#7C3AED] bg-clip-text text-transparent">Fox</span>

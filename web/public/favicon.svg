@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="念">
+  <rect width="32" height="32" rx="7" fill="#070d17"/>
+  <!-- 与主标志同构，只是把环压细、缺口放大：16px 下环才不会糊成实心 -->
+  <circle cx="16" cy="16" r="12" fill="none" stroke="#22d3ee" stroke-width="1.7"
+          stroke-dasharray="64 11" stroke-linecap="round" transform="rotate(-58 16 16)"/>
+  <text x="16" y="22.5" text-anchor="middle" font-size="17" font-weight="600"
+        font-family="'PingFang SC','Microsoft YaHei','Noto Sans CJK SC','Source Han Sans SC',sans-serif"
+        fill="#e6edf6">念</text>
+</svg>
