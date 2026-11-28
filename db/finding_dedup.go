@@ -154,6 +154,14 @@ func (d *DB) FindDuplicateFinding(taskID int64, vulnclass, summary string) (int6
 		if len(mine) == 0 && len(other) == 0 {
 			return id, true, nil
 		}
+		// 类型相同、但只有一边提到端点：视作同一条的两种写法。
+		// 实测触发（任务 80 的 1109 与 1112）：同一处 OA 弱口令，一条摘要写了 GET /login，
+		// 另一条只写了主机地址。归一化后两者同为 weak_credentials，但路径集合一空一非空，
+		// 上面两条规则都不命中，于是同一个洞被登记两次、发现数虚高一条。
+		// 判据仍然成立：类型对得上、端点信息不对等 —— 这是描述差异，不是两个不同的问题。
+		if len(mine) == 0 || len(other) == 0 {
+			return id, true, nil
+		}
 	}
 	return 0, false, rows.Err()
 }
