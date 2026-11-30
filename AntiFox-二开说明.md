@@ -293,6 +293,21 @@ bash: cd: /opt/antifox/data/transcripts: Permission denied
 
 **顺手修的一个坑**：`web/src/config/app-config.ts` 原来就是坏的——`copyright` 里的 `©` 被写成「漏」、`meta.title` 是一整句 GBK 乱码（`AntiFox 鈥?鑷富娓娓楅€忔祴璇曟帶鍒跺彴`），是早前某次 `Set-Content` 按 GBK 回写留下的残留。这次重写整文件一并修掉。
 
+### 3.12 成本：token 花在哪、怎么省
+
+先把口径说清，否则优化会打在空气上：
+
+- **activity 表里 `kind='result'` 那行的 `input_tokens` 是「一次 run（多轮）的累计」**，不是单次 prompt 的大小。一次 run 里模型跑了 30 多轮，每轮都把系统提示+技能清单+对话历史整段重发，所以一条 100 万级 input 是正常的。用 `kind='usage'`（每轮递增的累计快照）去 sum 会虚高 6～8 倍，不能用作成本口径。
+- 实测这台模型网关**不支持提示缓存**：同一段 system+user 连发三次，`prompt_tokens_details.cached_tokens` 恒为 0。所以「稳定前缀 + 靠缓存摊薄」在这套环境下拿不到任何折扣，前缀工程化的收益是零。
+- 换句话说，成本杠杆只剩两条：**减少每轮重发的内容**，和**减少轮数**。
+
+已经做过的两处（都有实测依据）：
+
+- **技能清单每组只带 3 条描述**（`engine/skill/skill.go`）：185 条技能全带描述要 18.7K 字符，每次工具调用都要多付约 9400 token；改为每组只列前 3 条描述后，清单长度降到可接受范围，模型仍能按组名找到技能、再按需 `use_skill` 取全文。
+- **工具结果 head 上限 30000 → 12000 字符**（`agent/worker.go` 的 `MaxToolOutputChars`，超出部分落盘到 `cmd-output/` 并给出 `路径 + head` 指针，模型可以再 grep/tail）：一轮里几万字符的命令输出，会在此后每一轮被重复计费，压到 12000 是「够判断 + 不太贵」的折中。
+
+不建议做的事：把技能库整体裁掉。185 个技能是覆盖面的来源，裁了就回到「只会跑 nmap」的状态，用省钱换能力不划算。
+
 ## 四、快速开始
 
 

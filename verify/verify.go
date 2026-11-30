@@ -13,6 +13,7 @@ package verify
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -41,10 +42,19 @@ var ok = Verdict{OK: true}
 // privilegeKeywords 出现在目标文本里时，说明该目标要求「拿到权限」，而不是
 // 「发现了一个问题」这类事实性结论。此时 fact 不足以证明，必须有 finding——
 // finding 是 report_finding 落的漏洞/权限证据，带有复现过程与流量关联。
+//
+// 注意这里**不含单独的「权限」二字**：中文里「打印文件的权限」「查看目录权限」
+// 说的是文件属性，把它当成「要拿访问权」会误伤纯取证任务（实测任务 89）。
+// 「拿到权限」这类夺取语义改由 privilegeGrantRe 按动词+权限识别。
 var privilegeKeywords = []string{
-	"权限", "管理员", "getshell", "shell", "root", "system", "登录", "后台",
+	"管理员", "getshell", "shell", "root", "system", "登录", "后台",
 	"横向", "内网", "域控", "提权", "凭据", "口令", "容器", "数据库", "堡垒机",
 }
+
+// privilegeGrantRe 识别「夺取权限/访问权」的语义：动词在前、权限词在后。
+// 「打印文件的权限」「查看目录的权限」不含夺取动词，不会命中；
+// 「获取服务器权限」「拿到管理员权限」「取得访问权」「提权到 root」会命中。
+var privilegeGrantRe = regexp.MustCompile(`(拿到|获取|取得|获得|拥有|具有|提升|提权|夺取|控制|绕过).{0,8}(权限|访问权)`)
 
 // negationMarkers 标识「否定/排除分句」。
 //
@@ -56,6 +66,27 @@ var privilegeKeywords = []string{
 var negationMarkers = []string{
 	"不做", "不要", "不得", "禁止", "避免", "无需", "不能", "不进行", "不尝试",
 	"排除", "不涉及", "不在", "不读取", "不碰", "跳过", "忽略", "免于",
+}
+
+// safePrivilegePhrases 是「看着像权限词、其实说的是操作系统权限位/运行身份」的短语。
+//
+// 任务 89 的目标是纯取证动作：「用 ls -l 打印该目录与该文件的权限」「用 id 打印当前身份」。
+// 中文里「文件权限」「权限位」「当前身份」讲的都是文件属性与进程身份，不是「拿到访问权」，
+// 但「权限」「身份」本身在 privilegeKeywords 里，于是一个纯 Bash 验证任务被判定成
+// 「要求拿到权限/访问」，planner 拿事实证据 prove_goal 被独立复核驳回。
+// 匹配关键词前先把这些短语从分句里删掉，避免同义陷阱。
+var safePrivilegePhrases = []string{
+	"文件权限", "目录权限", "权限位", "权限列表", "权限设置", "权限属性", "默认权限",
+	"打印权限", "查看权限", "权限信息", "当前身份", "运行身份", "执行身份",
+	"chmod", "chown", "umask",
+}
+
+// stripPhrases 从 s 里删掉 phrases 中出现的每一个子串（不区分出现次数）。
+func stripPhrases(s string, phrases []string) string {
+	for _, p := range phrases {
+		s = strings.ReplaceAll(s, p, "")
+	}
+	return s
 }
 
 // goalClauses 把目标文本切成独立分句。括号也算分隔符：
@@ -73,17 +104,39 @@ func goalClauses(text string) []string {
 }
 
 // privilegeGoal 判断目标是否要求「拿到权限」。匹配前先剔除否定分句，
-// 避免「不做登录尝试」被判成「要拿登录权限」。
+// 避免「不做登录尝试」被判成「要拿登录权限」；再删掉「文件权限」「当前身份」
+// 这类其实在讲权限位/进程身份的安全短语，避免纯取证任务被误判。
 func privilegeGoal(text string) bool {
 	var kept []string
 	for _, c := range goalClauses(text) {
 		c = strings.TrimSpace(c)
-		if c == "" || containsAny(c, negationMarkers) {
+		if c == "" || isNegativeClause(c) {
+			continue
+		}
+		c = strings.TrimSpace(stripPhrases(c, safePrivilegePhrases))
+		if c == "" {
 			continue
 		}
 		kept = append(kept, c)
 	}
-	return containsAny(strings.Join(kept, " "), privilegeKeywords)
+	joined := strings.Join(kept, " ")
+	return containsAny(joined, privilegeKeywords) || privilegeGrantRe.MatchString(joined)
+}
+
+// isNegativeClause 判断一个分句是不是「不做某事」的限定语。
+// 除了显式的否定词，还看句首的「不/禁/别/免/勿」——目标里常见的写法是
+// 「不登录、不攻击、不碰平台进程」，这些短语不在 negationMarkers 里逐个列举，
+// 但句首一个「不」就足以说明整句是否定语义，不该拿来当「要求拿权限」的证据。
+func isNegativeClause(c string) bool {
+	if containsAny(c, negationMarkers) {
+		return true
+	}
+	for _, p := range []string{"不", "禁", "别", "免", "勿", "无须", "毋"} {
+		if strings.HasPrefix(c, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // summaryKeywords 识别「汇总类目标」—— 目标本身不是要去拿什么，而是要求把已经

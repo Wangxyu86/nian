@@ -217,3 +217,26 @@ func TestProveNegatedPrivilegeGoalAcceptsFact(t *testing.T) {
 		t.Fatalf("禁止登录后台的目标不应要求 finding，实际被拒：%s", v.Reason)
 	}
 }
+
+// 纯取证动作里的「打印文件权限」「打印当前身份」说的是操作系统权限位与进程身份，
+// 不是「拿到访问权」。任务 89 因此被判成权限类、事实证据被驳回。
+func TestProvePermissionInspectionGoalAcceptsFact(t *testing.T) {
+	g := &fakeGraph{nodes: []*db.Node{
+		goalNode(1, "用 Bash 完成三步：生成一个 2MB 文件；用 ls -l 打印该目录与该文件的权限、用 id 打印当前身份；用 seq 1 20000 统计行数。只做这三步，不登录、不攻击、不碰平台进程", "open"),
+		factNode(2, "步骤1：dd 生成 2MB 文件成功；步骤2：目录 drwx------ 700，文件 -rw------- 600，uid=955(antf-89)；步骤3：seq 输出 20000 行"),
+	}}
+	if v := Prove(g, 1, 2, "三步骤均已完成并给出实际输出"); !v.OK {
+		t.Fatalf("纯取证任务不应被当成权限类，实际被拒：%s", v.Reason)
+	}
+}
+
+// 删掉安全短语后，真正的权限目标仍必须由 finding 证明。
+func TestProveRealPrivilegeGoalStillRequiresFinding(t *testing.T) {
+	g := &fakeGraph{nodes: []*db.Node{
+		goalNode(1, "拿到管理员口令并登录后台", "open"),
+		factNode(2, "首页与 app.js 中共发现 7 个接口"),
+	}}
+	if v := Prove(g, 1, 2, "事实列出了全部接口"); v.OK {
+		t.Fatal("拿到管理员口令并登录后台仍应要求 finding")
+	}
+}
