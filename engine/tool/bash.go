@@ -141,6 +141,9 @@ func runBashManaged(ctx context.Context, tc *ToolContext, command string, timeou
 	}
 	if finished {
 		info, _ := tc.Tasks.Get(t.ID)
+		// 主进程已退出，但 `nohup cmd &` 这类后台子进程仍在同一进程组里。
+		// terminate 在终态上不再动作，所以这里显式收一次，避免跨任务残留。
+		tc.Tasks.ReapGroup(t.ID)
 		tc.Tasks.Forget(t.ID)
 		if info.Status == TaskFailed {
 			if strings.TrimSpace(output) == "" {

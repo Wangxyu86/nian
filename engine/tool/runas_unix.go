@@ -4,6 +4,7 @@ package tool
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"os/user"
 	"strconv"
@@ -64,11 +65,67 @@ func ensureRunAsUser(name string) error {
 	if _, err := user.Lookup(name); err == nil {
 		return nil
 	}
-	// -r：系统用户（不参与密码老化）；-M：不建家目录（agent 用不到）；
-	// -s /bin/bash：agent 的 Bash 工具要求能起 shell。
-	add := exec.Command("useradd", "-r", "-M", "-s", "/bin/bash", name)
+	// -M：不建家目录（agent 用不到）；-s /bin/bash：Bash 工具要求能起 shell；
+	// -u：显式指定 uid。不能交给 useradd 自动挑：`useradd -r` 只在 /etc/passwd
+	// 里找空号，看不到服务/容器进程占用的号段，实测给任务用户挑到 999（postgres），
+	// 结果按 uid 清理会误伤数据库、agent 还能读数据库文件。
+	uid, err := pickFreeSandboxUID()
+	if err != nil {
+		return err
+	}
+	add := exec.Command("useradd", "-M", "-s", "/bin/bash", "-u", strconv.Itoa(uid), name)
 	if out, err := add.CombinedOutput(); err != nil {
 		return fmt.Errorf("创建用户 %q 失败：%w (%s)", name, err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// sandboxUIDMin 是任务沙箱用户的 uid 起点。选 20000 以上是因为这里要避开
+// 系统服务（通常 < 1000）与容器内进程经 /proc 映射出来的 uid。
+const sandboxUIDMin = 20000
+
+// pickFreeSandboxUID 选一个既不在 /etc/passwd 里、也没有任何运行中进程在用的 uid。
+//
+// 为什么要扫 /proc：容器内进程（postgres 等）的 uid 在宿主 /etc/passwd 里没有记录，
+// 但它确实在跑，且会出现在 /proc/<pid>/status 的 Uid 行。只看 /etc/passwd 就会漏。
+func pickFreeSandboxUID() (int, error) {
+	used := make(map[int]bool, 512)
+	if b, err := os.ReadFile("/etc/passwd"); err == nil {
+		for _, line := range strings.Split(string(b), "\n") {
+			f := strings.Split(line, ":")
+			if len(f) > 2 {
+				if n, err := strconv.Atoi(f[2]); err == nil {
+					used[n] = true
+				}
+			}
+		}
+	}
+	if ents, err := os.ReadDir("/proc"); err == nil {
+		for _, e := range ents {
+			if !e.IsDir() {
+				continue
+			}
+			b, err := os.ReadFile("/proc/" + e.Name() + "/status")
+			if err != nil {
+				continue
+			}
+			for _, line := range strings.Split(string(b), "\n") {
+				if !strings.HasPrefix(line, "Uid:") {
+					continue
+				}
+				for _, f := range strings.Fields(strings.TrimPrefix(line, "Uid:")) {
+					if n, err := strconv.Atoi(f); err == nil {
+						used[n] = true
+					}
+				}
+				break
+			}
+		}
+	}
+	for uid := sandboxUIDMin; uid < sandboxUIDMin+2000; uid++ {
+		if !used[uid] {
+			return uid, nil
+		}
+	}
+	return 0, fmt.Errorf("沙箱 uid 段 %d-%d 已无空号，请检查是否有大量残留任务用户", sandboxUIDMin, sandboxUIDMin+1999)
 }

@@ -70,9 +70,9 @@ type Task struct {
 	OutputPath  string
 
 	// internal, guarded by Manager.mu
-	backgrounded bool          // surfaced as a background task: notify on exit
-	notified     bool          // completion already enqueued into pending
-	oversize     bool          // terminated by the size watchdog
+	backgrounded bool // surfaced as a background task: notify on exit
+	notified     bool // completion already enqueued into pending
+	oversize     bool // terminated by the size watchdog
 	cmd          *exec.Cmd
 	done         chan struct{} // closed by watch when the process exits
 }
@@ -88,15 +88,15 @@ func (t *Task) info() TaskInfo {
 
 // TaskInfo is an immutable snapshot of a task for safe reads outside the lock.
 type TaskInfo struct {
-	ID          string
-	Kind        TaskKind
-	Command     string
-	Description string
-	Status      TaskStatus
-	ExitCode    int
-	StartTime   time.Time
-	EndTime     time.Time
-	OutputPath  string
+	ID           string
+	Kind         TaskKind
+	Command      string
+	Description  string
+	Status       TaskStatus
+	ExitCode     int
+	StartTime    time.Time
+	EndTime      time.Time
+	OutputPath   string
 	Backgrounded bool
 }
 
@@ -427,6 +427,22 @@ func (m *Manager) Kill(id string) bool {
 	}
 	m.terminate(t, TaskKilled, false)
 	return true
+}
+
+// ReapGroup 清理任务进程组里可能残留的后台子进程（`nohup cmd &` 之类）。
+//
+// terminate 只在任务仍 Running 时动作，主进程正常退出后 Status 已终态，Kill 会被
+// 直接挡回，于是同组后台子进程没人收——实测任务 11 结束后留下一个 python 转发器
+// 持续占着 127.0.0.1:8091，后面所有任务都「白捡」了一条内网通道。这里在主进程
+// 已退出后仍对进程组发一次 SIGKILL，只命中残留子进程。
+func (m *Manager) ReapGroup(id string) {
+	m.mu.Lock()
+	t, ok := m.tasks[id]
+	m.mu.Unlock()
+	if !ok || t.cmd == nil || t.cmd.Process == nil {
+		return
+	}
+	treeKill(t.cmd.Process)
 }
 
 // KillAll terminates every running task and returns how many were stopped.
