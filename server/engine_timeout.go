@@ -169,7 +169,7 @@ func (e *Engine) settleTask(ctx context.Context, t *Task) {
 	}
 
 	// ⑤ 终局一轮 planner(任务超时词,最后目标判定,不产新意图)。
-	met := e.runFinalPlannerRound(ctx, t)
+	met, finalErr := e.runFinalPlannerRound(ctx, t)
 
 	// ⑥ 定终态(带守卫):met → done(completed);否则 timeout。若常规路径已先落 done,
 	// 守卫(SetTaskStatusGuarded)会拒绝覆盖,保留 completed 语义。
@@ -182,23 +182,64 @@ func (e *Engine) settleTask(ctx context.Context, t *Task) {
 	case err != nil:
 		log.Printf("[deadline] task %s 落终态失败: %v", t.ID, err)
 	case won:
+		if nerr := e.setSettleNote(t, met, finalErr); nerr != nil {
+			log.Printf("[deadline] task %s 写 status_note 失败: %v", t.ID, nerr)
+		}
 		log.Printf("[deadline] task %s 收尾完成,终态=%s", t.ID, status)
 	default:
 		log.Printf("[deadline] task %s 收尾时已是终态,保留原状态", t.ID)
 	}
 }
 
+// settleNote 是超时收尾后写给操作者的停机说明（与 blockedReason 同性质：给人看，不是提示词）。
+// 三种情形分开写：目标已达成 / 终局判定自己出错 / 终局判定明确判定仍有目标未达成。
+func settleNote(timeoutSeconds int, met bool, finalErr error) string {
+	limit := ""
+	if timeoutSeconds > 0 {
+		limit = fmt.Sprintf("（timeout_seconds=%d）", timeoutSeconds)
+	}
+	switch {
+	case met:
+		return "到达超时上限" + limit + "后进入超时收尾：终局判定所有目标均已达成，任务按完成结束。"
+	case finalErr != nil:
+		return "到达超时上限" + limit + "后进入超时收尾：终局判定未能完成（" + finalErr.Error() +
+			"），任务以 timeout 结束。已落库的事实/发现/证据不会丢，点「继续运行」可按现有进度续跑。"
+	default:
+		return "到达超时上限" + limit + "后进入超时收尾：终局判定仍有目标未达成，任务以 timeout 结束。" +
+			"常见原因：① 目标面太宽，单次超时内跑不完（可调大 timeout_seconds 或拆成多个任务）；" +
+			"② 收尾窗口内被打断（例如最后一步报告整理）。已落库的事实/发现/证据不会丢，点「继续运行」可续跑。"
+	}
+}
+
+// setSettleNote 在超时收尾落终态后写下停机说明，并记一条 alert 活动。
+// 之前这条路只写 status 不写 note：任务列表只看得到 timeout，看不到为什么、
+// 也看不到收尾时终局判定到底发生了什么（任务 87 实测 status_note 为空）。
+func (e *Engine) setSettleNote(t *Task, met bool, finalErr error) error {
+	note := settleNote(t.TimeoutSeconds, met, finalErr)
+	n, err := strconv.ParseInt(t.ID, 10, 64)
+	if err != nil {
+		return err
+	}
+	if err := e.m.pg.SetStatusNote(n, note); err != nil {
+		return err
+	}
+	e.emitActivity(t, db.Activity{Worker: "planner", Kind: "alert", Summary: note})
+	return nil
+}
+
 // runFinalPlannerRound drives exactly ONE terminal planner round with the
 // task-timeout planner words (final goal judgment; no new intents). Waits for the
 // LLM to be ready (bounded by ctx) so a completable task isn't mis-judged timeout.
-func (e *Engine) runFinalPlannerRound(ctx context.Context, t *Task) (met bool) {
+// The second return is the final round's error (nil when the round ran), so the
+// settle note can say whether the last goal judgment actually completed.
+func (e *Engine) runFinalPlannerRound(ctx context.Context, t *Task) (met bool, finalErr error) {
 	planner, _ := e.snapshotFor(t)
 	for planner == nil {
 		if sleepCtx(ctx, deadlinePollInterval) {
-			return false
+			return false, nil
 		}
 		if isTerminalStatus(e.m.TaskStatus(t.ID)) {
-			return false
+			return false, nil
 		}
 		planner, _ = e.snapshotFor(t)
 	}
@@ -216,5 +257,5 @@ func (e *Engine) runFinalPlannerRound(ctx context.Context, t *Task) (met bool) {
 	} else if met {
 		log.Printf("[deadline] task %s 终局判定目标达成: %s", t.ID, reason)
 	}
-	return met
+	return met, err
 }
