@@ -46,6 +46,46 @@ var privilegeKeywords = []string{
 	"横向", "内网", "域控", "提权", "凭据", "口令", "容器", "数据库", "堡垒机",
 }
 
+// negationMarkers 标识「否定/排除分句」。
+//
+// 目标里常带限定语：「（不做认证或登录尝试）」「禁止登录后台」「不读取本机文件」。
+// 这些分句里的权限词恰恰是在说「不要做」，不能当成「要求拿到权限」的证据。
+// 实测任务 85：目标是纯端口扫描（「…（不做认证或登录尝试）」），却因「登录」二字
+// 被判成权限类，planner 拿扫描事实 prove_goal 被驳回三次，随后模型网关断了，
+// 任务空转到超时——一个限定语把正常任务卡死。
+var negationMarkers = []string{
+	"不做", "不要", "不得", "禁止", "避免", "无需", "不能", "不进行", "不尝试",
+	"排除", "不涉及", "不在", "不读取", "不碰", "跳过", "忽略", "免于",
+}
+
+// goalClauses 把目标文本切成独立分句。括号也算分隔符：
+// 「（不做认证或登录尝试）」必须能独立成句，否则否定词会污染前半句，
+// 或者前半句的权限词被否定词误杀。
+func goalClauses(text string) []string {
+	return strings.FieldsFunc(text, func(r rune) bool {
+		switch r {
+		case '，', '。', '；', '、', ',', ';', '.', '：', ':', '！', '？', '!', '?',
+			'（', '）', '(', ')', '\n', '\r', '\t':
+			return true
+		}
+		return false
+	})
+}
+
+// privilegeGoal 判断目标是否要求「拿到权限」。匹配前先剔除否定分句，
+// 避免「不做登录尝试」被判成「要拿登录权限」。
+func privilegeGoal(text string) bool {
+	var kept []string
+	for _, c := range goalClauses(text) {
+		c = strings.TrimSpace(c)
+		if c == "" || containsAny(c, negationMarkers) {
+			continue
+		}
+		kept = append(kept, c)
+	}
+	return containsAny(strings.Join(kept, " "), privilegeKeywords)
+}
+
 // summaryKeywords 识别「汇总类目标」—— 目标本身不是要去拿什么，而是要求把已经
 // 拿到的东西整理出来（「汇总最终获得的权限范围与凭证信息」）。
 //
@@ -116,8 +156,9 @@ func Prove(g Graph, goalID, evidenceID int64, reason string) Verdict {
 			}
 		}
 
-		// 权限类目标必须由 finding 证明。
-		if containsAny(goalText, privilegeKeywords) && ev.Kind != db.KindFinding {
+		// 权限类目标必须由 finding 证明。privilegeGoal 会剔除否定分句，
+		// 所以「不做认证或登录尝试」这类限定语不会把纯扫描任务判成权限类。
+		if privilegeGoal(goalText) && ev.Kind != db.KindFinding {
 			return reject("目标要求的是「拿到权限/访问」，而证据 %d 是 fact（探索结论）。请先用 report_finding 记录可复现的漏洞或权限证据（附复现过程与流量），再用该 finding 证明", evidenceID)
 		}
 	}

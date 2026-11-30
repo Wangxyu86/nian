@@ -123,6 +123,17 @@ func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
 	return g.applyIntercept(ctx, ev)
 }
 
+// writesOnly 判断这个工具是否只往探索图里写文字、既不会执行命令也不会发起网络请求。
+// 这类工具的输入里出现控制平面端口，通常是在描述「我把它排除了」「它不属于靶标」，
+// 拦下来没有安全收益，只会让 agent 反复改写措辞。
+func writesOnly(tool string) bool {
+	switch tool {
+	case "record_fact", "prove_goal", "goal_met", "add_intent", "set_goals", "abandon_goal", "report_finding":
+		return true
+	}
+	return false
+}
+
 // checkScope 提取本次工具调用涉及的网络目标并与任务授权范围比对。
 // 返回 (拦截结果, 是否放行)：ok=false 时调用方必须直接返回 res。
 func (g *Guard) checkScope(ev hook.Event) (hook.Result, bool) {
@@ -136,7 +147,15 @@ func (g *Guard) checkScope(ev hook.Event) (hook.Result, bool) {
 	targets := scope.FromToolInput(ev.ToolName, ev.Input)
 	// 即使没提取到常规目标，也要查控制平面：目标可能藏在 heredoc 写的脚本里、
 	// 或端口放在目标前面（-p 5432 127.0.0.1），这时 Targets 只拿到 IP。
-	if reason := ck.DenyControlPlane(string(ev.Input)); reason != "" {
+	// 纯记录类工具只写文字、不碰网络，不该因为「描述里提到了控制平面端口」被拦。
+	// 实测（任务 85）：worker 想记一条「扫 5400-5450，平台控制平面的那个端口已排除」的
+	// 事实，被拦了三次，最后只好把端口号从措辞里删掉才写进去 —— 白烧 token 且丢了精确信息。
+	// 拦的是「对平台自身动手」，不是「说出它的端口号」。越界目标仍照常拦。
+	reason := ""
+	if !writesOnly(ev.ToolName) {
+		reason = ck.DenyControlPlane(string(ev.Input))
+	}
+	if reason != "" {
 		msg := fmt.Sprintf(
 			"【平台管控 · 控制平面保护】%s，此操作由平台禁止。\n"+
 				"平台自身（管理界面、记录代理、它的数据库）在每一台攻击机上都和靶标同处一个网段，"+

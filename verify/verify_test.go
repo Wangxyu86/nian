@@ -182,3 +182,38 @@ func TestProveSummaryGoalAcceptsFact(t *testing.T) {
 		t.Fatalf("汇总类目标应允许 fact 证明，却被拒：%s", v.Reason)
 	}
 }
+
+// 纯扫描目标的限定语「（不做认证或登录尝试）」里带「登录」，曾把它误判成
+// 权限类目标，导致扫描事实被驳回、任务空转（任务 85）。
+func TestProveScanGoalWithNegatedClauseAcceptsFact(t *testing.T) {
+	g := &fakeGraph{nodes: []*db.Node{
+		goalNode(1, "用 Bash 扫描 127.0.0.1 的 5400-5450 TCP 端口，输出开放端口清单与关闭端口清单（不做认证或登录尝试）", "open"),
+		factNode(2, "方法：bash /dev/tcp 逐端口探测 + nmap -sT 交叉验证。开放：5435；关闭：5400-5431、5433-5434、5436-5450"),
+	}}
+	if v := Prove(g, 1, 2, "事实已按要求给出开放与关闭端口清单"); !v.OK {
+		t.Fatalf("纯扫描目标不应被当作权限类，实际被拒：%s", v.Reason)
+	}
+}
+
+// 但真正的权限目标不能被否定分句规则顺带放过：
+// 「不要只做扫描，必须拿到管理员权限」里的后半句没有否定词，仍要 finding。
+func TestProvePrivilegeGoalStillRequiresFinding(t *testing.T) {
+	g := &fakeGraph{nodes: []*db.Node{
+		goalNode(1, "不要只做扫描，必须拿到管理员权限", "open"),
+		factNode(2, "扫描发现目标开放 22/80/3389，版本可识别为 Windows Server 2019"),
+	}}
+	if v := Prove(g, 1, 2, "这条事实说明了目标版本信息"); v.OK {
+		t.Fatal("后半句没有否定词的权限目标仍应要求 finding")
+	}
+}
+
+// 「禁止登录后台」这类纯否定目标不该被当成权限类。
+func TestProveNegatedPrivilegeGoalAcceptsFact(t *testing.T) {
+	g := &fakeGraph{nodes: []*db.Node{
+		goalNode(1, "枚举首页与 JS 中的接口，禁止登录后台", "open"),
+		factNode(2, "首页与 app.js 中共发现 7 个接口：/api/user、/api/order、/api/login 等"),
+	}}
+	if v := Prove(g, 1, 2, "事实列出了全部接口"); !v.OK {
+		t.Fatalf("禁止登录后台的目标不应要求 finding，实际被拒：%s", v.Reason)
+	}
+}
