@@ -70,6 +70,7 @@ type Engine struct {
 
 	plannerRound sync.Map // taskID -> int, planner round counter (for UI round separators)
 	idleRounds   sync.Map // taskID -> int, consecutive planner rounds that left nothing to do
+	errorRounds  sync.Map // taskID -> int, consecutive planner rounds that failed (network/model errors)
 
 	// 任务级超时(见 docs/任务级超时与收尾设计.md):
 	settling     sync.Map // taskID -> bool, 任务已进入收尾时序(停止派/领新意图)
@@ -452,6 +453,16 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 			switch {
 			case err != nil && ectx.Err() == nil:
 				log.Printf("[planner] task %s 规划出错: %v", t.ID, err)
+				// 规划出错（模型流被网关挂断、上游限流等）不等于任务结束，但调度循环是
+				// 纯事件驱动的：这一轮没有派出任何意图，也就不会有 worker 跑完来唤醒它。
+				// 不自己补一次唤醒，任务就会永远停在 running —— 实测出现过（任务 82）
+				// planner 流式超时后卡住十几分钟、activity 停在 18 条、run.log 也再无输出。
+				// 连续 3 次才判定放弃：一次网络抖动不该把整个任务停掉。
+				if e.bumpErrored(t.ID) >= 3 {
+					e.markBlocked(t, fmt.Sprintf("规划连续失败 3 次，最后一次错误：%v", err))
+				} else {
+					time.AfterFunc(e.idleRecheck, func() { t.Notify() })
+				}
 			case met:
 				log.Printf("[planner] task %s 判定目标达成: %s", t.ID, reason)
 				// 所有目标达成 → 持久化任务状态为 done（前端 DTO 会优先展示该终态）。
@@ -464,6 +475,11 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 				e.cancelExec(t.ID)
 			default:
 				log.Printf("[planner] task %s 规划完成", t.ID)
+			}
+			// 这一次规划跑完了（无论达成与否）—— 清掉出错计数，
+			// 避免偶发的网络抖动累积成「连续失败」的误判。
+			if err == nil {
+				e.clearErrored(t.ID)
 			}
 			// 本轮规划之后没有任何 open/running 意图 —— 再跑下去也不会有进展。
 			// 连续两轮如此就明确停成 blocked：宁可让用户看到「停了，原因是这个」，
@@ -503,6 +519,21 @@ func (e *Engine) bumpIdle(taskID string) int {
 }
 
 func (e *Engine) clearIdle(taskID string) { e.idleRounds.Delete(taskID) }
+
+// bumpErrored 记一次「这一轮规划没跑完」（模型流断、上游限流等）。
+// 与空转分开计数：空转是「规划成功但没东西可做」，阈值 2；出错是「根本没跑完」，
+// 阈值 3 —— 网络抖动比逻辑空转更常见，多给一次机会。
+func (e *Engine) bumpErrored(taskID string) int {
+	n := 0
+	if v, ok := e.errorRounds.Load(taskID); ok {
+		n, _ = v.(int)
+	}
+	n++
+	e.errorRounds.Store(taskID, n)
+	return n
+}
+
+func (e *Engine) clearErrored(taskID string) { e.errorRounds.Delete(taskID) }
 
 // ClearIdle 让任务重新开始累计空转轮次（人工 resume 后调用）。
 func (e *Engine) ClearIdle(taskID string) { e.clearIdle(taskID) }
