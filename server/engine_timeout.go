@@ -186,6 +186,9 @@ func (e *Engine) settleTask(ctx context.Context, t *Task) {
 			log.Printf("[deadline] task %s 写 status_note 失败: %v", t.ID, nerr)
 		}
 		log.Printf("[deadline] task %s 收尾完成,终态=%s", t.ID, status)
+		// 超时收尾同样出报告：已落库的 finding 是真实的战果，超时只是没跑完，
+		// 现场最需要的就是「已打完的这些怎么复现」。
+		e.triggerAutoReport(t.ID)
 	default:
 		log.Printf("[deadline] task %s 收尾时已是终态,保留原状态", t.ID)
 	}

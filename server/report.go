@@ -42,24 +42,35 @@ func (s *Server) generateReport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "no active task")
 		return
 	}
+	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format"))) // ""/docx | md
+	snap := s.startReport(t, r.URL.Query(), format, "")
+	writeJSON(w, 202, *snap)
+}
+
+// startReport 启动一次异步报告生成。人工点击与「任务终态自动出报告」共用这一条
+// 路径，去重、日志、落库只有一个实现。source 仅用于日志区分来源（"" = 人工，
+// "auto" = 引擎在 done/timeout 之后自动触发）。
+func (s *Server) startReport(t *Task, q map[string][]string, format, source string) *reportJob {
 	s.reportMu.Lock()
 	if j := s.reportJobs[t.ID]; j != nil && j.Status == "generating" {
 		snap := *j // copy under lock; the goroutine mutates *j concurrently
 		s.reportMu.Unlock()
-		writeJSON(w, 200, snap)
-		return
+		return &snap
 	}
 	job := &reportJob{Status: "generating", StartedAt: time.Now()}
 	s.reportJobs[t.ID] = job
 	snap := *job
 	s.reportMu.Unlock()
 
-	in := s.buildReportInput(t, r.URL.Query())
+	in := s.buildReportInput(t, q)
 	taskID := t.ID
 	taskDesc := taskDescFor(t)
-	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format"))) // ""/docx | md
-	startAt := job.StartedAt                                                  // goroutine 内只读快照，避免与锁外替换 job 竞争
-	log.Printf("[report] task %s 开始生成报告（format=%s）", t.ID, formatOrDocx(format))
+	startAt := job.StartedAt // goroutine 内只读快照，避免与锁外替换 job 竞争
+	who := "人工"
+	if source == "auto" {
+		who = "自动"
+	}
+	log.Printf("[report] task %s 开始生成报告（format=%s，来源=%s）", t.ID, formatOrDocx(format), who)
 	go func() {
 		// A panic in the builder must not leave the job stuck in "generating" forever.
 		defer func() {
@@ -102,7 +113,31 @@ func (s *Server) generateReport(w http.ResponseWriter, r *http.Request) {
 		tid, _ := strconv.ParseInt(taskID, 10, 64)
 		_, _ = s.m.pg.AddReport(tid, taskDesc, filepath.Base(outPath), outPath, size, in.CompanyName)
 	}()
-	writeJSON(w, 202, snap)
+	return &snap
+}
+
+// autoReportForTask 在任务进入终态（done/timeout）后自动出报告：演练现场没人会
+// 记得点「生成报告」，而报告才是最终交付物。没有 finding 的任务不出（空报告只会
+// 占地方），已有报告行或正在生成的直接跳过（不重复计费、不覆盖）。
+func (s *Server) autoReportForTask(taskID string) {
+	t := s.m.ResolveTask(taskID)
+	if t == nil {
+		log.Printf("[report] task %s 自动出报告跳过：任务已不在管理器里", taskID)
+		return
+	}
+	id, err := strconv.ParseInt(taskID, 10, 64)
+	if err != nil {
+		return
+	}
+	if has, herr := s.m.pg.HasReportForTask(id); herr == nil && has {
+		log.Printf("[report] task %s 自动出报告跳过：已有报告", taskID)
+		return
+	}
+	if n, cerr := s.m.pg.CountFindingsForTask(id); cerr != nil || n == 0 {
+		log.Printf("[report] task %s 自动出报告跳过：没有 finding（%v）", taskID, cerr)
+		return
+	}
+	s.startReport(t, nil, "docx", "auto")
 }
 
 // GET /api/report/status?task= — poll async generation state.

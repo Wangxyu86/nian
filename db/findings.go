@@ -45,6 +45,14 @@ func (d *DB) AddFinding(taskID, nodeID int64, vulnclass, severity, summary, evid
 	return id, err
 }
 
+// CountFindingsForTask 返回某任务已落库的 finding 条数。自动出报告用它判断
+// 这个任务到底有没有可写进报告的内容（0 条就不出空报告）。
+func (d *DB) CountFindingsForTask(taskID int64) (int, error) {
+	var n int
+	err := d.QueryRow(`SELECT count(*) FROM findings WHERE task_id=$1`, taskID).Scan(&n)
+	return n, err
+}
+
 // SetFindingReproduction stores the agent-captured structured reproduction recipe for
 // the finding at nodeID (report_finding writes it inline). No-op on empty input.
 func (d *DB) SetFindingReproduction(nodeID int64, repro json.RawMessage) error {

@@ -17,12 +17,12 @@ import (
 	"sync"
 	"time"
 
+	"antifox/agent"
+	"antifox/db"
 	"antifox/engine/llm"
 	"antifox/engine/memory"
 	actool "antifox/engine/tool"
 	"antifox/engine/transcript"
-	"antifox/agent"
-	"antifox/db"
 	"antifox/llmpool"
 	"antifox/report"
 	"antifox/traffic"
@@ -167,6 +167,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string) *Serv
 		}
 		return s.agentsForProfile(*t.LLMProfileID)
 	})
+	// 任务进入终态（done/timeout）后自动出一份报告。报告是交付物，靠人记得点不现实。
+	s.engine.SetAutoReport(s.autoReportForTask)
 	// Wire DB-stored prompt templates into the agents (新版方案 §3.3 / §5a). With no
 	// override row, agents keep their built-in defaults — behavior is unchanged.
 	if m.pg != nil {
@@ -218,11 +220,11 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string) *Serv
 		s.seedNewSkillVisibility(m.pg)
 		wireAgentAugment(m.pg, s.skillDir, s.hostTools) // 可见 skills/MCP + 流量/编排 host 工具装配进 agent 工具集
 		domainReg := buildDomainReg(m.Assets())
-		wireTools(m.pg, domainReg)                      // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
-		seedPrompts(m.pg)                               // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
-		s.seedOrchestrationTools()                      // P2 跨任务编排工具 seed 进 tools 表(可按 agent 绑定)
-		s.seedPythonInterpreter()                       // 自定义脚本工具:开机检测 python 解释器入库(仅空时)
-		go newScheduler(s).Run(s.ctx)                   // P3 触发器调度(定时/finding/目标事件),仅自定义 agent
+		wireTools(m.pg, domainReg)    // 内置工具表：按 agent 过滤 + 覆盖描述/schema + 注入默认值
+		seedPrompts(m.pg)             // 内置 agent 默认提示词正文播种进 agent_prompts(仅空时)
+		s.seedOrchestrationTools()    // P2 跨任务编排工具 seed 进 tools 表(可按 agent 绑定)
+		s.seedPythonInterpreter()     // 自定义脚本工具:开机检测 python 解释器入库(仅空时)
+		go newScheduler(s).Run(s.ctx) // P3 触发器调度(定时/finding/目标事件),仅自定义 agent
 		// Fill the tool cache for any enabled MCP that has none yet (notably the
 		// seeded browser MCP on first run). Async so it never blocks startup.
 		go s.discoverEmptyMCPsOnStartup()
@@ -399,13 +401,13 @@ func (s *Server) buildPlannerWorker(prov llm.Provider, cfg agent.Config) (*agent
 	wk := agent.NewWorker(wkProv, wkCfg.Model, s.m.dir, tx, wkCfg.CompactionWindow(), s.agentMaxTurns("worker"))
 	wk.SetRunTimeout(time.Duration(s.agentRunSeconds("worker")) * time.Second)
 	wk.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
-	wk.SetTrafficResolver(s.resolveFindingTraffic) // record-time: resolve finding steps → traffic exchange ids
+	wk.SetTrafficResolver(s.resolveFindingTraffic)    // record-time: resolve finding steps → traffic exchange ids
 	wk.SetProjectDocsResolver(s.taskProjectDocsBlock) // inject 项目资料(授权/范围/规则) into worker SYSTEM
 	wk.SetTaskScopeResolver(s.taskScopeLines)         // 把本任务生效的授权范围写进 SYSTEM（硬边界，先于态势）
 	wk.SetMemory(memory.NewStore(filepath.Join(s.m.dir, "memory")))
 	wk.SetWebSearch(s.webSearchFor("worker"))
-	wk.SetArsenalRoot(s.arsenalRoot()) // 字典/payload/CVE 笔记目录（存在才挂工具）
-	wk.SetSkillDir(s.skillDir)         // 意图点名技能时把正文注入 system（见 skillsForIntent）
+	wk.SetArsenalRoot(s.arsenalRoot())     // 字典/payload/CVE 笔记目录（存在才挂工具）
+	wk.SetSkillDir(s.skillDir)             // 意图点名技能时把正文注入 system（见 skillsForIntent）
 	wk.SetSkillAllow(s.workerSkillAllow()) // 技能页勾掉的技能不再注入正文（nil = 不限制）
 	pl := agent.NewPlanner(plProv, plCfg.Model, s.m.dir, tx, plCfg.CompactionWindow(), s.agentMaxTurns("planner"))
 	pl.SetKillWork(s.engine.KillWork)                 // planner kill_work → terminate a running work
@@ -964,8 +966,8 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
 		active = t.ID
 	}
 	list := s.m.List()
-	toks, _ := s.m.PG().TokenTotalsAll()     // whole-task token totals, one query for all tasks
-	lastAct, _ := s.m.PG().LastActivityAll() // persisted last-activity per task, one query
+	toks, _ := s.m.PG().TokenTotalsAll()      // whole-task token totals, one query for all tasks
+	lastAct, _ := s.m.PG().LastActivityAll()  // persisted last-activity per task, one query
 	goalCounts, _ := s.m.PG().GoalCountsAll() // goal progress per exploration, one query
 	// 评分进度也批量取一次：列表上要能直接看出哪个任务值分、得了多少。
 	ids := make([]int64, 0, len(list))
@@ -1236,16 +1238,16 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 }
 
 type createTaskReq struct {
-	Name           string `json:"name"` // 简短任务名/目标(可选)
-	Description    string `json:"description"`
-	Goal           string `json:"goal"`
-	LLMProfileID   *int64 `json:"llm_profile_id,omitempty"` // 指定运行本任务的 LLM 配置;省略/null=用激活配置
-	TimeoutSeconds int    `json:"timeout_seconds"`          // 任务级超时(秒);0/省略=不限时
-	Egress         string `json:"egress"`                   // 出口代理:''=跟随全局|'direct'=直连|'proxy'=走全局代理
-	DraftID        string `json:"draft_id,omitempty"`       // 新建任务上传的项目资料暂存 key；建任务后绑定到本任务
-	Scope          string `json:"scope,omitempty"`          // 测试范围：域名/IP/网段，逗号或换行分隔；空=该任务禁止任何网络动作
-	ScopeCompany   string `json:"scope_company,omitempty"`  // 范围归属的单位名（用于资产归因与审计）
-	RubricIDs      []int64 `json:"rubric_ids,omitempty"`    // 挂哪些评分标准集；空=按普通渗透任务跑，不算分
+	Name           string  `json:"name"` // 简短任务名/目标(可选)
+	Description    string  `json:"description"`
+	Goal           string  `json:"goal"`
+	LLMProfileID   *int64  `json:"llm_profile_id,omitempty"` // 指定运行本任务的 LLM 配置;省略/null=用激活配置
+	TimeoutSeconds int     `json:"timeout_seconds"`          // 任务级超时(秒);0/省略=不限时
+	Egress         string  `json:"egress"`                   // 出口代理:''=跟随全局|'direct'=直连|'proxy'=走全局代理
+	DraftID        string  `json:"draft_id,omitempty"`       // 新建任务上传的项目资料暂存 key；建任务后绑定到本任务
+	Scope          string  `json:"scope,omitempty"`          // 测试范围：域名/IP/网段，逗号或换行分隔；空=该任务禁止任何网络动作
+	ScopeCompany   string  `json:"scope_company,omitempty"`  // 范围归属的单位名（用于资产归因与审计）
+	RubricIDs      []int64 `json:"rubric_ids,omitempty"`     // 挂哪些评分标准集；空=按普通渗透任务跑，不算分
 }
 
 func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
@@ -1464,8 +1466,6 @@ func (s *Server) getTask(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, t)
 }
-
-
 
 func (s *Server) frontier(w http.ResponseWriter, r *http.Request) {
 	t := s.m.ResolveTask(taskRef(r))
@@ -1826,7 +1826,6 @@ func (s *Server) activityDetail(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"detail": d})
 }
 
-
 // parseTrafficFilter 从查询串解析高级筛选（路径 / 状态码桶 2xx..5xx / 响应长度区间）。
 func parseTrafficFilter(q url.Values) traffic.TrafficFilter {
 	f := traffic.TrafficFilter{
@@ -1913,13 +1912,13 @@ func (s *Server) getTraffic(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, 200, map[string]any{
-		"enabled":       s.m.TrafficEnabled(), // reflect the capture toggle
-		"proxy":         s.m.ProxyAddr(),
-		"count":         count,   // total recorded (unfiltered)
-		"total":         matched, // rows matching the current filter (for pagination)
-		"page":          page,
-		"size":          size,
-		"exchanges":     dtos,
+		"enabled":        s.m.TrafficEnabled(), // reflect the capture toggle
+		"proxy":          s.m.ProxyAddr(),
+		"count":          count,   // total recorded (unfiltered)
+		"total":          matched, // rows matching the current filter (for pagination)
+		"page":           page,
+		"size":           size,
+		"exchanges":      dtos,
 		"status_buckets": buckets, // {2:N,3:N,4:N,5:N} — true distribution for the dashboard
 	})
 }
@@ -1978,15 +1977,15 @@ func (s *Server) settingsPayload() map[string]any {
 	on, backend, braveKey, tavilyKey, proxy := s.m.WebSearch()
 	pyStored, _, _ := s.m.pg.GetSetting(settingPythonInterp)
 	return map[string]any{
-		"traffic_capture":     s.m.TrafficEnabled(),
-		"web_search_enabled":  on,
-		"web_search_backend":  backend,
-		"brave_key_set":       strings.TrimSpace(braveKey) != "",
-		"tavily_key_set":      strings.TrimSpace(tavilyKey) != "",
-		"web_search_proxy":    proxy,                       // 独立出口代理(http/https/socks5)，空=直连
-		"global_proxy":        s.m.GlobalProxy(),           // 全局出口代理：agent 目标流量经它出网(作 MITM 上游)，空=直连
-		"python_interpreter":  strings.TrimSpace(pyStored), // 用户/自动设的值(空=用运行时检测)
-		"workers":             s.m.Workers(),               // 并发工作 agent 数(默认3)；对之后启动的任务生效
+		"traffic_capture":    s.m.TrafficEnabled(),
+		"web_search_enabled": on,
+		"web_search_backend": backend,
+		"brave_key_set":      strings.TrimSpace(braveKey) != "",
+		"tavily_key_set":     strings.TrimSpace(tavilyKey) != "",
+		"web_search_proxy":   proxy,                       // 独立出口代理(http/https/socks5)，空=直连
+		"global_proxy":       s.m.GlobalProxy(),           // 全局出口代理：agent 目标流量经它出网(作 MITM 上游)，空=直连
+		"python_interpreter": strings.TrimSpace(pyStored), // 用户/自动设的值(空=用运行时检测)
+		"workers":            s.m.Workers(),               // 并发工作 agent 数(默认3)；对之后启动的任务生效
 	}
 }
 

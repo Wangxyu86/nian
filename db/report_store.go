@@ -84,6 +84,16 @@ func (d *DB) AddReport(taskID int64, taskDesc, filename, path string, size int64
 	return id, err
 }
 
+// HasReportForTask 判断某任务是否已经有生成过的报告。自动出报告用它去重：
+// 同一个任务被「继续运行」再跑完时，不该再出一份新的、也不该覆盖旧的。
+func (d *DB) HasReportForTask(taskID int64) (bool, error) {
+	var n int
+	if err := d.QueryRow(`SELECT count(*) FROM reports WHERE task_id=$1`, taskID).Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
 // ListReports returns generated reports, newest first.
 func (d *DB) ListReports(limit int) ([]*Report, error) {
 	if limit <= 0 {

@@ -9,10 +9,10 @@ import (
 	"sync"
 	"time"
 
-	"antifox/engine/harness"
-	"antifox/engine/llm"
 	"antifox/agent"
 	"antifox/db"
+	"antifox/engine/harness"
+	"antifox/engine/llm"
 	"antifox/intercept"
 )
 
@@ -42,6 +42,12 @@ type Engine struct {
 	idleRecheck time.Duration
 
 	bc *Broadcaster // live activity pub/sub (SSE)
+
+	// autoReport 由 Server 注入：任务进入终态（done/timeout）后自动出报告，
+	// 见 SetAutoReport / triggerAutoReport。nil = 关闭。
+	autoReport func(taskID string)
+	// autoReportDelay 是自动出报告前的等待；零值走默认 5 秒（单测里可调小）。
+	autoReportDelay time.Duration
 
 	mu      sync.RWMutex
 	planner *agent.Planner
@@ -177,6 +183,28 @@ func NewEngine(m *Manager) *Engine {
 	return &Engine{m: m, debounce: 800 * time.Millisecond, idleRecheck: 20 * time.Second, bc: NewBroadcaster(),
 		execCancel: map[string]context.CancelFunc{}, execCtx: map[string]context.Context{},
 		workCancel: map[int64]context.CancelFunc{}, steerBox: map[int64][]string{}}
+}
+
+// SetAutoReport 注入「任务进入终态后自动出报告」的回调（Server 在构造时接入）。
+// 传 nil 表示关闭；单测里通常不注入。
+func (e *Engine) SetAutoReport(fn func(taskID string)) { e.autoReport = fn }
+
+// triggerAutoReport 在任务进入 done/timeout 之后异步触发一次自动报告。延迟 5 秒
+// 是为了让最后一批 finding 落库：planner 判定完成时会取消在跑的 worker，它们
+// 可能正在写回 evidence。
+func (e *Engine) triggerAutoReport(taskID string) {
+	cb := e.autoReport
+	if cb == nil {
+		return
+	}
+	go func() {
+		d := e.autoReportDelay
+		if d <= 0 {
+			d = 5 * time.Second
+		}
+		time.Sleep(d)
+		cb(taskID)
+	}()
 }
 
 // registerWork records the cancel for the work currently running intentID.
@@ -469,6 +497,8 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 				if err := e.m.SetTaskStatus(t.ID, "done"); err != nil {
 					log.Printf("[planner] task %s 标记完成落库失败: %v", t.ID, err)
 				}
+				// 报告是交付物，没人会记得手动点「生成报告」——任务自然完成时自动出一份。
+				e.triggerAutoReport(t.ID)
 				// 任务已判完成 → 立刻取消在跑的 worker：它们手头的意图跑出来也没意义了。
 				// 下一轮 worker 循环撞终态门就不再领新意图;被取消的这批走下方"任务已完成"分支
 				// 归为 stopped(而非 blocked)。
