@@ -257,8 +257,17 @@ function TaskDetailInner() {
           </div>
         </div>
         <p className="truncate text-xs text-muted-foreground">{task.goal}</p>
-        {blocked && task.status_note ? (
-          <p className="mt-1 rounded-md border border-red-500/30 bg-red-500/10 px-2 py-1 text-xs leading-relaxed text-red-600 dark:text-red-400">
+        {/* 停机理由不只 blocked 才要显示：超时收尾同样会写 status_note
+            （settleNote），此前只判 blocked 导致「为什么停」在界面上看不到。
+            后端 ReactivateTask 会把 note 清空，所以有值就一定属于当前这次停机。 */}
+        {task.status_note ? (
+          <p
+            className={`mt-1 rounded-md border px-2 py-1 text-xs leading-relaxed ${
+              blocked
+                ? "border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400"
+                : "border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-400"
+            }`}
+          >
             {task.status_note}
           </p>
         ) : null}

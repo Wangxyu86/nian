@@ -394,9 +394,11 @@ export default function TasksPage() {
                         value={task.paused && task.status === "running" ? "paused" : task.status}
                         dot
                       />
-                      {/* blocked = 引擎自己停的。理由必须就在列表上，不能藏在详情页里，
-                          否则用户只会看到"停在那儿了"却不知道为什么。 */}
-                      {task.status === "blocked" && task.status_note ? (
+                      {/* blocked = 引擎自己停的，超时收尾也会写 note。理由必须就在列表上，
+                          不能藏在详情页里，否则用户只会看到"停在那儿了"却不知道为什么。
+                          只判 blocked 会漏掉 timeout，所以这里只看 note 有没有值
+                          （重新运行时后端会清空它，不会有过期理由）。 */}
+                      {task.status_note ? (
                         <span
                           className="text-muted-foreground line-clamp-2 max-w-[15rem] text-xs leading-snug"
                           title={task.status_note}

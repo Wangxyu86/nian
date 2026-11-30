@@ -10,7 +10,7 @@ export interface Task {
   description: string;
   goal: string;
   status: TaskStatus;
-  status_note?: string; // blocked 时引擎写下的停机理由
+  status_note?: string; // 引擎写下的停机理由（blocked / 超时收尾均有），重新运行时清空
   created_at: string;
   created_unix?: number; // created_at as unix seconds (run-duration calc)
   completed_at?: string; // RFC3339 finish time (done/failed); "" if unfinished
