@@ -60,20 +60,22 @@ export default function LoginPage() {
       <div className="absolute top-4 right-4 z-20">
         <LanguageSwitcher />
       </div>
-      {/* Left brand panel — 特色背景图 login.jpg + AntiFox 品牌 */}
+      {/* Left brand panel — 特色背景图 login.jpg + 念 品牌 */}
       <div className="relative hidden flex-col items-center justify-center overflow-hidden p-12 text-center lg:flex lg:w-1/2">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/login.jpg" alt="" className="absolute inset-0 size-full object-cover" />
+        {/* 用品牌渐变替代原先的 login.jpg —— 那张图里印着旧品牌字样，
+            改名之后会和左侧的「念」互相打架；纯 CSS 也不依赖那张 385KB 的位图 */}
+        <div className="absolute inset-0 bg-gradient-to-br from-[#070d17] via-[#132033] to-[#0a1126]" />
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_25%,rgba(34,211,238,0.16),transparent_55%)]" />
         {/* 暗色渐变遮罩：保证 logo/文字清晰可读，并统一到品牌深蓝 */}
         <div className="absolute inset-0 bg-gradient-to-br from-[#0A1126]/90 via-[#0A1126]/55 to-[#0A1126]/90" />
         <div className="relative z-10 flex flex-col items-center gap-5 text-white">
           <NianLogo className="size-24 drop-shadow-xl" />
           <div className="space-y-1.5">
-            <div className="text-4xl font-bold tracking-tight">
-              Anti<span className="bg-gradient-to-r from-[#4F6BF6] to-[#7C3AED] bg-clip-text text-transparent">Fox</span>
+            <div className="text-5xl font-bold tracking-[0.2em]">
+              念
             </div>
             <div className="text-xs font-medium uppercase tracking-[0.25em] text-white/70">
-              AI Autonomous Pentest Platform
+              AI 自主渗透测试控制台
             </div>
           </div>
         </div>

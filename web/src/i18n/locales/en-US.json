@@ -258,7 +258,7 @@
   },
   "login": {
     "title": "Sign In",
-    "welcome": "Welcome back. Sign in to AntiFox with your account and password.",
+    "welcome": "Welcome back. Sign in to Nian with your account and password.",
     "username": "Username",
     "usernamePlaceholder": "Username",
     "password": "Password",
@@ -270,7 +270,7 @@
   },
   "setup": {
     "title": "Set Up Password",
-    "intro": "First time using AntiFox. Set a login password for your account (at least 8 characters).",
+    "intro": "First time using Nian. Set a login password for your account (at least 8 characters).",
     "newPassword": "New Password",
     "newPasswordPlaceholder": "At least 8 characters",
     "confirm": "Confirm Password",
