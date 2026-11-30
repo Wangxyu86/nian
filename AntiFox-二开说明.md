@@ -319,7 +319,17 @@ bash: cd: /opt/antifox/data/transcripts: Permission denied
 - Linux x86_64（Debian/Ubuntu/Kali 都可以）
 - Docker（用来跑 PostgreSQL）
 - 一个能用的 LLM 接口（OpenAI 兼容即可）
+- **python3 + python-docx（报告生成必需）**：平台把 `.docx` 报告交给 `report_builder.py` 渲染，缺了这个库，任务跑完会弹「报告生成失败：… ModuleNotFoundError: No module named 'docx'」。装法二选一：
+  ```bash
+  # Debian/Ubuntu/Kali：优先用系统包（不污染系统 python）
+  sudo apt install -y python3-docx
+  # 或用 pip（venv / --break-system-packages 按发行版政策取舍）
+  python3 -m pip install python-docx
+  ```
+  装完用 `python3 -c 'import docx'` 验证（无输出即成功）。平台会按 `venv/bin/python3` → `PATH` 里的 `python3` 顺序找**能 import docx 的那个**，所以也可以只在 `/opt/antifox/venv/` 里装。
 - 建议 4 核 8G 以上
+
+> 缺 python-docx 不影响渗透与发现落库，只影响 Word 报告；退而求其次可以在「报告管理」里用 `format=md` 出 Markdown 稿。
 
 ### 一键安装
 
@@ -328,7 +338,9 @@ bash: cd: /opt/antifox/data/transcripts: Permission denied
 sudo ./install-antifox.sh /opt/antifox
 ```
 
-脚本会：检查依赖 → 起 pgvector 容器 → 等数据库就绪 → 导入 schema（幂等，可重复跑）→ 生成 `run.sh` → 启动 → 自检 `/api/health` → 初始化管理员 → 打印访问地址、**录制代理地址**和三条上手提示。
+脚本会：检查依赖 → 起 pgvector 容器 → 等数据库就绪 → 导入 schema（幂等，可重复跑）→ 生成 `run.sh` → 启动 → 自检 `/api/health` → **检查 python-docx 并给出安装指引** → 打印访问地址、**录制代理地址**和三条上手提示。
+
+**密码不预置**：脚本不生成、不写入任何密码。装完用浏览器打开 `http://<本机IP>:8787`，平台会自动跳到「初始化」页，由你当场给管理员 `admin` 设一个至少 8 位的密码（两次输入一致），设完直接进平台。这样每个实例的密码只有部署者本人知道。
 
 可用的环境变量：
 
@@ -338,7 +350,7 @@ sudo ./install-antifox.sh /opt/antifox
 | `ANTIFOX_PROXY_PORT` | `应用端口 + 1` | 录制代理端口。**同机跑多个实例时必须各自指定**，否则代理会抢同一个端口 |
 | `PG_PORT` | `5432` | 数据库端口 |
 | `PG_CONTAINER` | `antifox-pg` | 数据库容器名 |
-| `ANTIFOX_ADMIN_PASSWORD` | 随机生成 | 不填会生成并打印 |
+| `ANTIFOX_ADMIN_PASSWORD` | 已废弃 | 不再预置密码；首次登录在网页「初始化」页自行设置 |
 
 ### 装完三步
 
@@ -500,7 +512,7 @@ web/src/components/side-question-workspace.tsx  旁路提问面板
 - 双站点（门户 + 内网办公系统）：门户命令注入 RCE → 以内网视角探测 → 找到内网 OA → 弱口令取得管理员 → 报告
 - 范围越界：agent 试图扫 Docker 网段被拦，提交申请 → 人工批准 → 自动唤唤醒后继续
 - 证据错配：拿 A 系统的证据声称 B 系统的得分点 → 被拒
-- 一键安装：干净目录 + 独立容器 + 独立端口，53 张表、健康检查通过、管理员初始化成功
+- 一键安装：干净目录 + 独立容器 + 独立端口，53 张表、健康检查通过、首次登录走「初始化」页自行设密码（不预置默认口令）
 - 旁路提问：任务跑起来后问「现在打到哪了」，30 秒内答出真实进展（含目标编号、首页状态码、页面标题、已发现的入口），且不打断主流程
 
 2026-11-30 这一轮的回归（题目见 `CHANGELOG-二开.md` 八、九两节）：
