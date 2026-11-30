@@ -56,7 +56,7 @@ func (s *Server) generateReport(w http.ResponseWriter, r *http.Request) {
 
 	in := s.buildReportInput(t, r.URL.Query())
 	taskID := t.ID
-	taskDesc := t.Description
+	taskDesc := taskDescFor(t)
 	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format"))) // ""/docx | md
 	startAt := job.StartedAt                                                  // goroutine 内只读快照，避免与锁外替换 job 竞争
 	log.Printf("[report] task %s 开始生成报告（format=%s）", t.ID, formatOrDocx(format))
@@ -157,6 +157,23 @@ func reportContentType(path string) string {
 	default:
 		return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 	}
+}
+
+// taskDescFor picks the label stored alongside a generated report. Tasks created
+// without a description carry the placeholder "未命名任务", which tells a reader
+// nothing — fall back to the task name, then to a short slice of the goal.
+func taskDescFor(t *Task) string {
+	if d := strings.TrimSpace(t.Description); d != "" && d != "未命名任务" {
+		return d
+	}
+	if n := strings.TrimSpace(t.Name); n != "" {
+		return n
+	}
+	g := strings.TrimSpace(t.Goal)
+	if r := []rune(g); len(r) > 40 {
+		g = string(r[:40]) + "…"
+	}
+	return g
 }
 
 // buildReportInput flattens the task's confirmed findings + global asset counts
