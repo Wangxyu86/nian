@@ -71,6 +71,15 @@ func bashPermissions(_ context.Context, input json.RawMessage, _ permission.Cont
 	return permission.AskUser("run shell command: " + in.Command)
 }
 
+// withSandboxUmask 在降权运行（runAs 非空）时给命令加 umask 077 前缀。
+// 目的见 runBash 里的调用点：避免中间产物落成 644 被别的任务猜名读走。
+func withSandboxUmask(command, runAs string) string {
+	if strings.TrimSpace(runAs) == "" {
+		return command
+	}
+	return "umask 077; " + command
+}
+
 func runBash(ctx context.Context, input json.RawMessage, tc *ToolContext) (Result, error) {
 	var in struct {
 		Command         string `json:"command"`
@@ -89,6 +98,14 @@ func runBash(ctx context.Context, input json.RawMessage, tc *ToolContext) (Resul
 		if timeout > 600*time.Second {
 			timeout = 600 * time.Second
 		}
+	}
+
+	// 降权运行时给子进程一个更严的 umask。所有 agent 共用 data 顶层作为 CWD，
+	// 平台进程的 umask 022 会让中间产物落成 644：别的任务的 agent 只要猜到文件名
+	// （probe_8100.html、report.md 这类很容易猜）就能直接读走别人的战果。
+	// 077 让新建的文件/目录默认只对属主可见，与「按任务分 uid + 目录 700」配套。
+	if tc != nil {
+		in.Command = withSandboxUmask(in.Command, tc.RunAs)
 	}
 
 	// Background-capable path: requires a task manager on the context.
