@@ -37,6 +37,8 @@ func (s *Server) withRetry(cfg agent.Config) agent.Config {
 		ConnectInterval: pol.Connect.Interval(),
 		EmptyAttempts:   pol.Empty.Attempts,
 		EmptyInterval:   pol.Empty.Interval(),
+		StreamAttempts:  pol.Stream.Attempts,
+		StreamInterval:  pol.Stream.Interval(),
 	}
 	return cfg
 }

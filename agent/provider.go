@@ -60,6 +60,10 @@ type RetryConfig struct {
 	ConnectInterval time.Duration
 	EmptyAttempts   int
 	EmptyInterval   time.Duration
+	// StreamAttempts / StreamInterval 是「断流重试」层：流式响应还没吐出任何
+	// 内容就断了时，重新发起请求的次数与固定间隔。
+	StreamAttempts int
+	StreamInterval time.Duration
 }
 
 // compaction window resolution bounds (in K tokens). Below the floor the
@@ -200,6 +204,8 @@ func (c Config) NewProvider() (llm.Provider, error) {
 	lc.RetryInterval = c.Retry.ConnectInterval
 	lc.EmptyRetries = c.Retry.EmptyAttempts
 	lc.EmptyInterval = c.Retry.EmptyInterval
+	lc.StreamRetries = c.Retry.StreamAttempts
+	lc.StreamInterval = c.Retry.StreamInterval
 	// Derive the provider thinking params from the single UI selector:
 	//   "" → omit both (provider default); "off" → disable; else → enable + effort.
 	switch c.ReasoningEffort {

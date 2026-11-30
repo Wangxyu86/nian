@@ -75,6 +75,14 @@ type Config struct {
 	// RetryInterval, when >0, replaces the equal-jitter exponential backoff
 	// between connect retries with a fixed wait (the "重试与退避" page's knob).
 	RetryInterval time.Duration
+	// StreamRetries bounds how many times a STREAM that dropped mid-flight is
+	// re-requested. Only a drop that happened before any content was emitted is
+	// retried — once bytes have been handed to the consumer a retry would
+	// duplicate assistant output. 0 = default 2; negative disables.
+	StreamRetries int
+	// StreamInterval, when >0, replaces the exponential backoff between
+	// mid-stream drop retries with a fixed wait.
+	StreamInterval time.Duration
 	// RateLimit, when set, bounds the request rate shared across every caller of
 	// the built Provider (per-second and/or per-minute). Retries do not count.
 	RateLimit *RateLimit
@@ -129,6 +137,32 @@ func (c Config) retryDelay(attempt int) time.Duration {
 func (c Config) emptyDelay(attempt int) time.Duration {
 	if c.EmptyInterval > 0 {
 		return c.EmptyInterval
+	}
+	return backoffDelay(attempt)
+}
+
+// streamDropRetries is the default number of mid-stream drop retries: a couple
+// of re-requests papers over a flaky gateway without turning a dead upstream
+// into a token bonfire.
+const streamDropRetries = 2
+
+// streamRetries returns the effective mid-stream drop retry count (0 → default
+// 2; negative → 0).
+func (c Config) streamRetries() int {
+	if c.StreamRetries == 0 {
+		return streamDropRetries
+	}
+	if c.StreamRetries < 0 {
+		return 0
+	}
+	return c.StreamRetries
+}
+
+// streamDelay returns the wait before mid-stream drop retry number attempt
+// (0-based).
+func (c Config) streamDelay(attempt int) time.Duration {
+	if c.StreamInterval > 0 {
+		return c.StreamInterval
 	}
 	return backoffDelay(attempt)
 }

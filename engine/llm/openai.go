@@ -215,6 +215,9 @@ func (p *openaiProvider) Stream(ctx context.Context, req CompletionRequest) iter
 			yield(StreamEvent{}, err)
 			return
 		}
+		// streamDrops 记录「还没吐出任何内容就中途断了」的次数，与 attempt
+		// （空响应重试）分开计数：两者语义与配额不同。
+		streamDrops := 0
 		for attempt := 0; ; attempt++ {
 			// 每次尝试单独一个可取消的 ctx + 空闲看门狗：读到任何数据就重置计时器，
 			// 超过 streamIdleLimit 没有任何数据则取消，让读循环立刻退出。
@@ -294,15 +297,30 @@ func (p *openaiProvider) Stream(ctx context.Context, req CompletionRequest) iter
 				return
 			}
 			if idleTimedOut.Load() {
-				// 空闲超时：一个字节都没读到就当这次尝试作废，重试一次再放弃
-				// （重试是安全的 —— 什么都没 yield 出去）。
-				if !emitted && attempt < 1 {
+				// 空闲超时：一个字节都没读到就当这次尝试作废，按「断流」层重试
+				// （重试安全 —— 什么都没 yield 出去）。
+				if !emitted && streamDrops < p.cfg.streamRetries() {
+					streamDrops++
+					if !sleepCtx(ctx, p.cfg.streamDelay(streamDrops-1)) {
+						yield(StreamEvent{}, ctx.Err())
+						return
+					}
 					continue
 				}
 				yield(StreamEvent{}, errStreamIdle)
 				return
 			}
 			if streamErr != nil {
+				// 中途断流：同样只在「还没吐出任何内容」时重放——已发出的内容
+				// 重放会在下游产生重复文本，宁可带错误收尾也不重复。
+				if !emitted && streamDrops < p.cfg.streamRetries() {
+					streamDrops++
+					if !sleepCtx(ctx, p.cfg.streamDelay(streamDrops-1)) {
+						yield(StreamEvent{}, ctx.Err())
+						return
+					}
+					continue
+				}
 				yield(StreamEvent{}, streamErr)
 				return
 			}
