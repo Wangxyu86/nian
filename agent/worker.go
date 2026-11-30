@@ -47,7 +47,7 @@ type Worker struct {
 	model       string
 	workDir     string
 	proxyAddr   string
-	proxyCACert string            // recording proxy's CA cert path (for WebFetch HTTPS verify)
+	proxyCACert string // recording proxy's CA cert path (for WebFetch HTTPS verify)
 	// proxyForTask 按任务给出带凭证的代理地址（RoE：代理据此判定该任务能访问谁）。
 	// nil 或返回空 = 沿用 proxyAddr（无凭证，代理层不判定）。
 	proxyForTask func(taskID int64) string
@@ -66,11 +66,11 @@ type Worker struct {
 	// 既不会被注入正文，也不会被 hintedSkills 兜底选中。
 	// 由 server 装配时按 agent_skill_visibility 表填，用户勾掉的技能在这里被挡掉。
 	skillAllow map[string]bool
-	webSearch   WebSearchOpts     // web_search tool backend selection (off by default)
-	mem         *memory.Store     // cross-engagement tradecraft memory (G4)
-	tx          *transcript.Store // raw LLM conversation persistence (nil = off)
-	window      int               // context window in tokens (for compaction)
-	maxTurns    int               // max agent turns per run (0 = unlimited)
+	webSearch  WebSearchOpts     // web_search tool backend selection (off by default)
+	mem        *memory.Store     // cross-engagement tradecraft memory (G4)
+	tx         *transcript.Store // raw LLM conversation persistence (nil = off)
+	window     int               // context window in tokens (for compaction)
+	maxTurns   int               // max agent turns per run (0 = unlimited)
 	// runTimeout is the wall-clock budget for the main exploration of one intent
 	// (0 = unlimited). When it fires, the run is cut and a settlement round is
 	// forced so already-identified facts get written back instead of being lost.
@@ -430,10 +430,14 @@ func (w *Worker) Execute(ctx context.Context, name string, taskID int64, as *db.
 		// 因步数=夹逼窗口内步数先耗尽→回落 per-run 词。非 clamped 维持纯 per-run。
 		Settlement: settle,
 		// large tool output spills to cmd-output/ with a head + pointer (SDK tool.Capture);
-		// full output preserved on disk. 截断上限用 SDK 默认(30000 字符)。
-		ToolOutputDir: filepath.Join(w.workDir, "cmd-output"),
-		Compaction:    compactionConfig(w.window), // long tool-heavy runs stay within the window
-		Todos:         actool.NewTodoStore(),      // 会话级临时待办（TodoWrite），纯规划用，退出即丢
+		// full output preserved on disk. 30000 的 head 太贵：实测每个 Bash 结果都把 head
+		// 占满，而网关（codearts）不支持提示缓存（同 prompt 连发三次 cached_tokens 仍是 0），
+		// 每轮都要把整段 head 重发一遍。降到 12000，超出的留在 cmd-output/ 里，需要时
+		// grep/tail 即可（系统提示已告诉 agent spill 路径）。这一条直接砍掉每轮 prompt 的增量。
+		ToolOutputDir:      filepath.Join(w.workDir, "cmd-output"),
+		MaxToolOutputChars: 12000,
+		Compaction:         compactionConfig(w.window), // long tool-heavy runs stay within the window
+		Todos:              actool.NewTodoStore(),      // 会话级临时待办（TodoWrite），纯规划用，退出即丢
 	}
 	if hooks != nil { // typed-nil guard: only set when concrete (avoids harness panic)
 		opts.Hooks = hooks
