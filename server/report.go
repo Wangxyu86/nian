@@ -7,6 +7,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -24,6 +25,14 @@ type reportJob struct {
 	Error     string    `json:"error,omitempty"`
 	StartedAt time.Time `json:"started_at"`
 	path      string    // absolute path (not serialized)
+}
+
+// formatOrDocx 把空的 format 显示成 docx（日志用）：空值就是默认的 docx。
+func formatOrDocx(format string) string {
+	if format == "" {
+		return "docx"
+	}
+	return format
 }
 
 // POST /api/report/generate?task=&company=&client=&title= — start async docx build.
@@ -49,10 +58,13 @@ func (s *Server) generateReport(w http.ResponseWriter, r *http.Request) {
 	taskID := t.ID
 	taskDesc := t.Description
 	format := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format"))) // ""/docx | md
+	startAt := job.StartedAt                                                  // goroutine 内只读快照，避免与锁外替换 job 竞争
+	log.Printf("[report] task %s 开始生成报告（format=%s）", t.ID, formatOrDocx(format))
 	go func() {
 		// A panic in the builder must not leave the job stuck in "generating" forever.
 		defer func() {
 			if rec := recover(); rec != nil {
+				log.Printf("[report] task %s 报告生成异常: %v", taskID, rec)
 				s.reportMu.Lock()
 				job.Status = "failed"
 				job.Error = fmt.Sprintf("报告生成异常：%v", rec)
@@ -71,6 +83,9 @@ func (s *Server) generateReport(w http.ResponseWriter, r *http.Request) {
 			job.Status = "failed"
 			job.Error = err.Error()
 			s.reportMu.Unlock()
+			// 报告生成要跑 python-docx，实测一份 6 个漏洞的报告约 80 秒；之前这条路
+			// 一行日志都没有，卡住时完全看不出是在跑还是死了。
+			log.Printf("[report] task %s 报告生成失败（耗时 %s）: %v", taskID, time.Since(startAt).Round(time.Second), err)
 			return
 		}
 		job.Status = "done"
@@ -82,6 +97,8 @@ func (s *Server) generateReport(w http.ResponseWriter, r *http.Request) {
 		if fi, e := os.Stat(outPath); e == nil {
 			size = fi.Size()
 		}
+		log.Printf("[report] task %s 报告已生成: %s（%d 字节，耗时 %s）",
+			taskID, filepath.Base(outPath), size, time.Since(startAt).Round(time.Second))
 		tid, _ := strconv.ParseInt(taskID, 10, 64)
 		_, _ = s.m.pg.AddReport(tid, taskDesc, filepath.Base(outPath), outPath, size, in.CompanyName)
 	}()
@@ -257,17 +274,17 @@ func (s *Server) buildReportInput(t *Task, q map[string][]string) *report.GenInp
 		ProjectName:   defaultStrSrv(get("project"), project),
 		Scope:         strings.TrimSpace(t.Description), // 完整目标系统清单/范围→喂 AI 叙述,不上封面
 
-		ReportTitle:   get("title"), // empty → BuildDoc applies locale-aware "<project> <报告词>"
-		Version:       defaultStrSrv(get("version"), "V1.0"),
-		Locale:        defaultStrSrv(locale, "zh-CN"),
-		CVSSVersion:   cvss,
-		LogoPath:      logoPath,
-		Personnel:     personnel,
-		Findings:      findings,
-		AssetCounts:   counts,
-		SkillDir:      s.skillDir,
-		DataDir:       s.dataDir, // 用于客户报告脱敏内部 scratch 路径
-		TaskID:        taskIDOf(t), // 报告里带上演练评分项的得分情况（没导入评分项时该节不出现）
+		ReportTitle: get("title"), // empty → BuildDoc applies locale-aware "<project> <报告词>"
+		Version:     defaultStrSrv(get("version"), "V1.0"),
+		Locale:      defaultStrSrv(locale, "zh-CN"),
+		CVSSVersion: cvss,
+		LogoPath:    logoPath,
+		Personnel:   personnel,
+		Findings:    findings,
+		AssetCounts: counts,
+		SkillDir:    s.skillDir,
+		DataDir:     s.dataDir,   // 用于客户报告脱敏内部 scratch 路径
+		TaskID:      taskIDOf(t), // 报告里带上演练评分项的得分情况（没导入评分项时该节不出现）
 	}
 }
 
@@ -283,7 +300,8 @@ func taskIDOf(t *Task) int64 {
 	return id
 }
 
-func defaultStrSrv(v, d string) string {	if strings.TrimSpace(v) == "" {
+func defaultStrSrv(v, d string) string {
+	if strings.TrimSpace(v) == "" {
 		return d
 	}
 	return v
