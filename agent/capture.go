@@ -188,10 +188,13 @@ func captureRunSession(ctx context.Context, s *agentcore.Session, input string, 
 				if sum == "" {
 					switch ev.Terminal.Reason {
 					case harness.ReasonAbortedTools, harness.ReasonAbortedStreaming:
-						// interruption (task paused / worker killed / backend restart),
-						// not a real completion — the intent is re-queued (open) or
-						// stopped, so the session icon reflects that, not this run.
-						sum = "（运行被中断：任务暂停 / 终止 / 重启所致；未完成）"
+						// interruption (task paused / worker killed / backend restart /
+						// timeout settlement), not a real completion — the intent is
+						// re-queued (open) or stopped, so the session icon reflects that.
+						// 超时收尾也走这条 interrupted 分支，必须列出来：任务 88 收尾时
+						// 三个 worker 的结果都只有「任务暂停 / 终止 / 重启」，看日志的人
+						// 会以为是自己点了暂停，而真实原因是到达超时上限。
+						sum = "（运行被中断：任务暂停 / 终止 / 重启 / 超时收尾所致；未完成）"
 					case harness.ReasonTimeout, harness.ReasonMaxTurns:
 						// budget hit → settlement ran (facts/assets were written back);
 						// only the trailing text summary is missing, not a failure.
