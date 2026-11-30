@@ -103,7 +103,7 @@ const (
 	// 再多就用下面的按组轮转兜底，保证不会出现「某几组永远看不到描述」。
 	// 代价是每轮 system prompt 多约 5000 字符（≈1200 token），相对于一次
 	// 任务动辄几十万的消耗可以忽略，而少一条技能正文的损失远大于此。
-	maxSkillListingChars = 20000
+	maxSkillListingChars = 12000
 	// listingDescChars 是"清单里每条技能允许出现的描述长度"。
 	//
 	// 与完整描述分开的原因：清单每轮都进 system prompt，而 59 个技能 ×
@@ -112,6 +112,16 @@ const (
 	// 清单是主要来源。截到第一句话（约 90 字）后整份清单落在 6K 字符内，
 	// 既不降级也省一半上下文；完整描述仍在技能正文里，模型调用时能看到。
 	listingDescChars = 90
+
+	// descPerGroup 是每组最多带几条描述。
+	//
+	// 清单的价值是「让模型知道有这个类别、有个大概印象」，不是把 185 条描述
+	// 全塞进 system prompt。实测 185 条全带描述要 18,783 字符，而每次模型调用
+	// 都要付这份钱（约 9,400 token）；真正起作用的是意图相关的正文注入
+	// （skillHints 兜底 + 意图里点名），清单只需要让模型知道「这类东西存在」。
+	// 每组 3 个代表足够达成这个目的，其余只列名字 —— 名字也是必列的，
+	// 否则模型无法用 skill 工具调用它。
+	descPerGroup = 3
 )
 
 // name returns that skill's instructions for the agent to follow.
@@ -329,7 +339,7 @@ func (r *Registry) listing() string {
 		for _, g := range skillGroups {
 			items := byGroup[g]
 			i := cursor[g]
-			if i >= len(items) || used >= maxSkillListingChars {
+			if i >= len(items) || i >= descPerGroup || used >= maxSkillListingChars {
 				continue
 			}
 			s := items[i]

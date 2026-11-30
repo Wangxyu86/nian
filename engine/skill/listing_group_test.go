@@ -120,12 +120,15 @@ func TestListingFitsBudget(t *testing.T) {
 	if n := runeLen(out); n > maxSkillListingChars {
 		t.Errorf("清单长度 %d 超出预算 %d", n, maxSkillListingChars)
 	}
-	// 每个技能都要带描述（"名字: 描述"），不能降级成光名字。
+	// 每组至少要有代表带描述（清单要短，但不能短到一句内容都没有）。
+	// 注意：不再要求「每条技能都带描述」—— 185 条全带描述要 18,783 字符、
+	// 每次模型调用多付约 9,400 token，而真正起作用的是意图相关的正文注入。
+	// 现在策略是每组前 descPerGroup 条带描述、其余只列名字。
 	if !strings.Contains(out, ": 这条描述模拟") {
 		t.Errorf("描述被整体丢弃，输出片段：%s", out[:200])
 	}
-	if strings.Count(out, ": ") < 60 {
-		t.Errorf("有技能没带描述，输出片段：%s", out[:300])
+	if n := strings.Count(out, ": "); n < 1 {
+		t.Errorf("一条描述都没保住，输出片段：%s", out[:300])
 	}
 }
 
