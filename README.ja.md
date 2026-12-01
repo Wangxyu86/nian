@@ -1,200 +1,121 @@
 <div align="center">
 
-# 🦊 AntiFox
+# 🦊 念 · AntiFox カスタム版
 
-**AI駆動の自律型ペネトレーションテストプラットフォーム**
+**社内ネットワークの許可された範囲で使う AI ペネトレーションテスト基盤**
 
-偵察からレポート納品まで — マルチエージェントによる自律実行 · 完全な可観測性 · インタラクティブ · 納品可能
+偵察からレポート納品までを複数エージェントで自動推進 · 全工程を記録 · いつでも介入可能 · 結果を再確認できる
 
 [中文](README.md) | [English](README.en.md) | 日本語
 
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/github/v/release/AntiFox-AI/antifox?color=success)](https://github.com/AntiFox-AI/antifox/releases/latest)
-[![Docker](https://img.shields.io/badge/GHCR-ghcr.io%2Fantifox--ai%2Fantifox-2496ED?logo=docker&logoColor=white)](https://github.com/AntiFox-AI/antifox/pkgs/container/antifox)
-[![Go](https://img.shields.io/badge/Go-1.24+-00ADD8?logo=go&logoColor=white)](go.mod)
+[![Release](https://img.shields.io/github/v/release/Wangxyu86/nian?color=success)](https://github.com/Wangxyu86/nian/releases/latest)
 
-<img src="screenshots/login-en.png" alt="AntiFox" width="860" />
+<img src="screenshots/login.png" alt="念 · AntiFox" width="860" />
 
 </div>
 
 ---
 
-## 概要
+## これは何か
 
-AntiFox は、AI 駆動の自律型ペネトレーションテストプラットフォームです。許可を得たターゲットを与えると、planner / worker / main-agent のマルチエージェントシステムが **デュアルグラフ**（グローバルなアセットグラフ + タスクごとの探索グラフ）を中核として、**偵察 → 攻撃対象領域の発見 → エクスプロイト → 発見事項の記録 → レポート納品** までの一連の作業を実行します。そのすべてが可観測で、対話的に操作でき、そのまま納品できます。
+「念」は AntiFox をベースにした**社内向けカスタム版**で、許可された範囲のネットワーク検証と演習に使います。
 
-「発見には優れているが、発見で止まってしまう」自動ペンテストツールが多い中、AntiFox は **納品** に重点を置いています。AI が見つけた内容を、エンジニアが理解・再現でき、証拠に裏付けられ、そのままクライアントに渡せるレポートへと変換します。
+許可された目標を渡すと、**プランナー / ワーカー / メインエージェント**の三役が連携します。プランナーが目標をインテントに分解し、ワーカーがそのインテントを実行して結果を書き戻し、書き戻しが次のラウンドを起動する——目標が証拠で証明されるまでこれを繰り返します。リクエスト・レスポンス・結論はすべて保存され、後から一件ずつ確認できます。
 
-## ✨ v2.0 の新機能: エビデンス駆動の納品
+私たちが強化したのは「もっと見つける」ことではなく、**範囲の統制・結論の信頼性・成果物の完成度**です。
 
-v2.0 のテーマはただ一つ、**「見つけられる」を「納品できる」に変えること**です。エージェントは作業中に再現手順とエビデンスをその場で確定させるため、エンジニアの仕事は「レポートをゼロから組み立てる」ことから「検証して確認する」ことへと変わります。
+- **範囲の統制** —— 許可範囲を宣言していないタスクは一律拒否。範囲はプライベート網だけを受け付けます。
+- **結論の信頼性** —— 「完了」はモデルの自己申告ではなく、独立した検証器が証拠を確認します。
+- **成果物の完成度** —— タスク終了時に Word レポートを自動生成。各脆弱性に実際のリクエスト/レスポンスと再現手順が付きます。
 
-<div align="center">
-<img src="screenshots/demo.gif" alt="AntiFox demo" width="880" />
-</div>
+## インストール
 
-**① 再現手順をその場で記録。** エージェントがエクスプロイトを行う際、各ステップのリクエスト、レスポンス、期待される結果、検証結論を構造化データとして記録します。後から再構成するのではないため、従来の「再現手順が不完全、または捏造される」という問題が解消されます。
+### 1. Releases からダウンロード（推奨）
 
-**② 発見事項をキルチェーンとして表示。** 発見事項は「1 つのコマンドと判定」ではなく、侵入口と前提条件から各エクスプロイトステップまでの完全なチェーンとして表現されます。各ステップは平易な言葉で説明され、実際のリクエストと対応付けられているため、エンジニアは発見事項を開くだけで、それがどこから来てどのように連鎖したのかをすぐに把握できます。
+**[Releases](https://github.com/Wangxyu86/nian/releases/latest)** から `antifox-v2.1.0-custom-linux-amd64.zip` を取得してください。
 
-<div align="center">
-<img src="screenshots/finding-steps.png" alt="Kill chain, step by step" width="860" />
-</div>
-
-**③ すべてのステップが実際のトラフィックに自動リンク。** エージェントが送信するすべてのリクエストは MITM 記録によって完全にキャプチャされます。発見事項が記録される際、システムは時間窓とステップ順序に基づいて各ステップを対応する実パケットにリンクします。ワンクリックで元のリクエスト/レスポンスを表示でき、シンタックスハイライト、ボディ検索、一致件数の表示にも対応しています。プロキシツールに戻って再構成する必要はありません。
-
-<div align="center">
-<img src="screenshots/traffic-packet.png" alt="Each step linked to its real packet" width="860" />
-</div>
-
-**④ パケットそのものがエビデンス。** 機密情報の漏えいなどの発見事項では、トラフィックパケットそのものが証拠になります。後からスクリーンショットをつなぎ合わせる必要はもうありません。
-
-<div align="center">
-<img src="screenshots/env-leak.png" alt="The packet is the evidence" width="860" />
-</div>
-
-**⑤ 人間品質の三言語レポート。** AI によるナラティブと python-docx で、納品品質の `.docx`（表紙 / 目次 / ページ番号 / 構造化された再現手順付きの脆弱性ごとの表）をレンダリングし、簡体字中国語 / 繁体字中国語 / 英語の完全なレポートとして出力します。
-
-> 表示されている UI データはすべて、ローカルのテスト環境で生成した合成デモデータです。
-
-## クイックスタート
-
-**PostgreSQL** が必要です。探索には **LLM**（`ANTHROPIC_API_KEY` または `OPENAI_API_KEY`、もしくは UI で設定）が必要です。`.docx` レポートの生成には `python3` + `python-docx` が必要です（Docker イメージには同梱済み）。
-
-### 方法 1: Docker でワンコマンドデプロイ（推奨）
+**単一バイナリ**です（フロントエンドと全スキルを内蔵、Web サーバの別途構築は不要）:
 
 ```bash
-curl -O https://raw.githubusercontent.com/AntiFox-AI/antifox/main/docker-compose.yml
-curl -O https://raw.githubusercontent.com/AntiFox-AI/antifox/main/.env.example
-cp .env.example .env          # POSTGRES_PASSWORD を設定
-docker compose up -d          # イメージと PostgreSQL を取得して起動
+unzip antifox-v2.1.0-custom-linux-amd64.zip
+cd antifox-v2.1.0-custom-linux-amd64
+sudo ./install-antifox.sh        # DB 作成・systemd ユニット導入・データディレクトリ準備
+sudo systemctl start antifox
 ```
 
-**http://localhost:8787** を開きます。初回は `/setup` にアクセスして管理者パスワードを設定してください。
+`http://<ホスト>:8787` を開きます。初回アクセス時は `/setup` に遷移し、**管理者パスワードをご自身で設定**します（既定のパスワードは同梱していません）。
 
-### 方法 2: ビルド済みバイナリ
+必要なのは **PostgreSQL 16（pgvector 拡張）** のみ。`.docx` レポート生成には `python3` + `python-docx` が必要です（無い場合レポートのみ縮退し、スキャンには影響しません）。
 
-[Releases](https://github.com/AntiFox-AI/antifox/releases/latest) からお使いのプラットフォーム向けの zip をダウンロードします（Linux amd64/arm64 · macOS amd64/arm64 · Windows amd64）。その後:
+> リポジトリは Private です。同僚が取得するには `Settings → Collaborators` で招待するか、zip を直接渡してください。
+
+### 2. Docker
+
+`docker-compose.yml` と `.env.example` は上流の手順を踏襲します:
 
 ```bash
-cp config.example.json config.json    # データベース接続情報を記入
-./antifox                             # Windows では antifox.exe
+cp .env.example .env            # POSTGRES_PASSWORD を設定
+docker compose up -d
 ```
 
-**http://localhost:8787** を開きます。
+### 3. ソースからビルド
 
-### 方法 3: ソースからビルド
-
-**ソースコードは完全に公開**されています（AGPL-3.0）。Go 1.24+ / Node 20+ / PostgreSQL / Python 3（レポートのレンダリング用）が必要です:
+前提: Go 1.24+ / Node 20+ / PostgreSQL / Python 3（レポート描画）。
 
 ```bash
-cd web && NEXT_EXPORT=1 npx next build && cd ..    # フロントエンドを静的エクスポート
-cp -r web/out/. server/webui/dist/                 # フロントエンドを埋め込み
-CGO_ENABLED=0 go build -tags embedui -o antifox ./cmd/antifox
-./antifox
+cd web && NEXT_EXPORT=1 npx next build && cd ..
+mkdir -p server/webui/dist && cp -r web/out/. server/webui/dist/     # フロントエンドを埋め込み
+cp -r skills/. server/skillsdist/                                     # スキルを埋め込み
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedui -trimpath -o antifox ./cmd/antifox
 ```
 
-詳細な手順（スキルの埋め込み、開発時のホットリロードなど）は [CONTRIBUTING.md](CONTRIBUTING.md) を参照してください。
+> `-tags embedui` は必須です。付け忘れると中身の無いバイナリになり、フロントエンドは 404、スキルも一切埋め込まれません。
+> Windows でビルドする場合、`server/skillsdist` を Defender の除外に追加してください。一部の知識ドキュメントに payload 例が含まれ、誤検知で隔離されます。
 
-> **ワンクリックアップデート:** バイナリ/ソースでデプロイした場合は、`./start.sh` または systemd（[`deploy/antifox.service`](deploy/antifox.service) を参照し、`RestartForceExitStatus=75` を設定）で起動すると、**システム設定** から新バージョンの確認とインストールができます（SHA256 検証 / アトミックな入れ替え / ロールバック。データには影響しません）。Docker の場合は `docker compose pull` を使用してください。
+## カスタム版の変更点
 
-## その他の画面
+| 領域 | 内容 |
+| --- | --- |
+| **許可範囲ゲート（RoE）** | 三層検証＋承認。`scope` 未宣言のタスクは拒否、範囲はプライベート網のみ、範囲外操作は拒否して記録 |
+| **完了判定の独立検証** | プランナーの主張に対し検証器が証拠を確認。「ログイン試行はしない」といった否定節を「権限取得が必要」と誤読しない |
+| **評価項目ステートマシン / blocked** | 計画失敗が続いても空回りせず `blocked` で停止し理由を明示 |
+| **停止理由の記録** | タイムアウト・ブロック・中断のいずれも「なぜ止まったか」を記録し、一覧と詳細画面に表示。「再開」で既存の進捗から続行 |
+| **レポート自動生成** | 完了時・タイムアウト収束時に `.docx` を自動生成。既存レポートがある場合や所見ゼロの場合はスキップ |
+| **ストリーム断の再試行** | 内容をまだ出力していない段階での切断は設定に従い再送。出力済みの場合は重複させない |
+| **中間成果物の堅牢化** | 権限降下した Bash は `umask 077`。過去の成果物は `root:root 600` にし、他サンドボックスユーザーから読めなくする |
+| **システム更新** | 更新元を設定可能（GitHub のみ）、1 時間単位のバックグラウンド確認、SHA256 検証付きの一括更新とロールバック |
+| **スキルと知識ベース** | Kali ツールチートシートやラボ手順を含むスキル群、pgvector による二層検索 |
+| **三言語 UI** | 簡体字 / 繁体字 / 英語 |
+
+詳細は [`CHANGELOG-二开.md`](CHANGELOG-二开.md)（ラウンドごとの修正）、[`AntiFox-二开说明.md`](AntiFox-二开说明.md)（設定と使い方）を参照してください（いずれも中国語）。
+
+## 画面
 
 | ダッシュボード | タスク |
 | :---: | :---: |
-| ![Dashboard](screenshots/dashboard-en.png) | ![Tasks](screenshots/tasks-en.png) |
-
-## 系譜
-
-AntiFox は、オープンソースプロジェクト ARTEX（[@Autumn-27](https://github.com/Autumn-27) 作）の **v0.1.1** から始まったフォークで、以来アップストリームを追従しつつ、相互に成果を交換してきました。原作者の基礎的な仕事に深く敬意を表します。
-
-明確にしておくと、「自律的な発見」と「レポート納品」は別の目標です。ARTEX は発見を強力にしましたが、納品は個々の案件に近く、クライアントごとに異なります。AntiFox はその堅実な基盤の上に立ち、エンジニアリングの労力を「納品」の側に注いでいます。
-
-## AntiFox の追加機能（ARTEX との比較）
-
-堅実な基盤（探索グラフエンジン、MITM トラフィック記録、ルールベースの HITL インターセプト、マルチエージェントオーケストレーション）の上に、AntiFox は主に以下を追加しています。
-
-| 領域 | 詳細 |
-| --- | --- |
-| **エビデンス駆動の納品** | 再現手順をその場で記録、発見事項をキルチェーンとして表示、すべてのステップを実パケットに自動リンク（シンタックスハイライト / ボディ検索 / 一致件数） |
-| **人間品質のレポート** | AI ナラティブ + python-docx による納品品質の .docx（表紙 / 目次 / ページ番号 / 脆弱性ごとの表）、zh / zh-TW / en の完全なレポート |
-| レポート管理 | 組織設定、名前付きテンプレート（発行者 / ロゴ / 担当者 / CVSS）、タスクごとの生成、含める発見事項の選択 |
-| より深い脆弱性管理 | AI による構造化データへの拡充（CVSS / 影響 / 修正 / 構造化された再現手順）、4 段階の深刻度、一括拡充、セッションでの発見事項の記録 |
-| 三言語 i18n | UI 全体を簡体字中国語 / 繁体字中国語 / 英語に対応 |
-| マルチユーザー RBAC | 視覚的な権限マトリクスによるカスタムロール、システムロール、リソースレベルのスコープ、ログイン監査 |
-| ナレッジベース RAG | グローバル + タスクごとの 2 層の pgvector 検索により、エージェントを強化 |
-| ワンクリックアップデート | システム設定から GitHub Releases の新バージョンを確認・インストール（SHA256 検証 / アトミックな入れ替え / 自動ロールバック）。データには影響しません |
+| ![dashboard](screenshots/dashboard.png) | ![tasks](screenshots/tasks.png) |
 
 ## アーキテクチャ
 
-単一の Go バックエンド（Next.js フロントエンドを `go:embed` で埋め込み）+ PostgreSQL。中核は **デュアルグラフ** 設計で、グローバルに共有されるアセットグラフ（タスク横断の信頼できる情報源）と、タスクごとの探索グラフ（goal / intent / fact / finding の系統）をアンカーで結び付けます。エンジンはイベント駆動で、グラフに変更が生じるたびに planner が起こされて intent を割り当て、worker が実行して結果を書き戻し、それが次のラウンドを引き起こす、という流れがゴールの証明まで続きます。
+Go モノリス（`go:embed` でフロントエンドを内蔵）＋ PostgreSQL。中心は**二つのグラフ**——全タスク共有の**資産グラフ**と、タスクごとに独立した**探索グラフ**（目標／インテント／事実／脆弱性の系譜）。エンジンはイベント駆動で、グラフが変わるとプランナーが起きてインテントを出し、ワーカーが実行して書き戻し、次のラウンドが始まります。
 
-```mermaid
-flowchart TB
-  subgraph FE[Frontend Next.js · embedded via go:embed]
-    UI[Dashboard · Tasks · Findings · Assets · Traffic · Reports · Knowledge]
-  end
-  subgraph SRV[server · Go net/http]
-    API[REST /api · JWT · SSE]
-    ENG[event-driven engine]
-  end
-  subgraph AG[Multi-agent orchestration]
-    PL[planner · sole intent producer]
-    WK[worker ×N]
-    MA[mainagent · human-in-the-loop]
-  end
-  subgraph DB[PostgreSQL]
-    AGRAPH[Asset graph · global]
-    EGRAPH[Exploration graph · per-task]
-  end
-  SUB[MITM recording · HITL interception · asset enrichment · reports · knowledge RAG]
+## 同梱のテスト環境
 
-  UI --> API --> ENG --> PL & WK
-  API --> MA
-  PL & WK & MA --> DB
-  WK --> SUB
-```
+別途、すぐにインポートできる Kali 仮想マシン（脆弱なラボ 3 つ：ポータル 8100、CRM API 8200、コマンドインジェクション 8090 ＋ 社内 OA 8091）を用意しています。イメージは約 33 GB で、**GitHub Releases では配布しません**。必要な場合は個別にご連絡ください。
 
-## 主な機能
+## 上流とライセンス
 
-- デュアルグラフ: グローバルなアセットグラフ + タスクごとの探索グラフをアンカーで連結
-- マルチエージェントオーケストレーション: イベント駆動エンジン。planner が intent を生成 / N 個の worker が実行 / mainagent が人間とのインターフェース
-- エビデンス駆動の納品: 再現手順をその場で記録、発見事項をキルチェーンで表示、すべてのステップを実パケットにリンク
-- 人間品質の三言語レポート: AI ナラティブ + python-docx による納品品質の .docx
-- MITM トラフィック記録、ルールベースの HITL インターセプト、MCP / Skill 拡張システム、pgvector ナレッジベース
+本プロジェクトは [AntiFox-AI/antifox](https://github.com/AntiFox-AI/antifox) の派生で、AntiFox はさらに [ARTEX](https://github.com/Autumn-27/ARTEX)（作者 [@Autumn-27](https://github.com/Autumn-27)）に由来します。探索グラフエンジン、MITM トラフィック記録、マルチエージェント編成、レポート基盤は上流の成果であり、私たちの作業はその上でのエンジニアリング強化です。原作者と上流の貢献者に感謝します。
 
-## フォローする
+**AGPL-3.0** で公開しています（[LICENSE](LICENSE)）。使用・改変・再配布（ネットワークサービスとしての提供を含む）は同ライセンスの条件に従い、上流の著作権表示を保持する必要があります。
 
-実践的な解説記事、機能の詳細解説、リリース情報については、WeChat 公式アカウントをフォローしてください。
+## 利用範囲と免責
 
-<div align="center">
-<img src="screenshots/wechat-qr.jpg" alt="AntiFox WeChat Official Account" width="200" />
-<br/>
-<sub>WeChat でスキャン · <b>AntiFox</b></sub>
-</div>
+**本ツールはペネトレーションテスト用です。所有・管理している、または明確な書面による許可を得た対象にのみ使用してください。**
 
-## クレジット
-
-- ARTEX（[@Autumn-27](https://github.com/Autumn-27) 作）— 本プロジェクトの技術的基盤。
-
-## ライセンスと免責事項
-
-**AGPL-3.0** の下でライセンスされています。詳細は [LICENSE](LICENSE) を参照してください。使用、改変、再配布（ネットワークサービスとしての提供を含む）は、その条項に従う必要があります。
-
-**AntiFox は、個人の学習、コード研究、およびローカルでの技術検証のみを目的としています。いかなるオンラインシステムやウェブサイトに対する実際のテストにも使用してはなりません。**
-
-### 許可される使用
-- 本プロジェクトの閲覧、学習、研究、およびローカルの隔離された環境での技術原理の検証。
-- 個人学習、学術研究、その他の非攻撃的な目的。
-
-### 禁止事項
-- 本ツールを使用して、ウェブサイト、オンラインサービス、ネットワークシステムをスキャン、探査、エクスプロイト、攻撃すること。
-- 本ツールを実際のペネトレーションテスト、レッド/ブルーチーム演習、本番環境で使用すること。
-- 侵入、データ窃取、ランサム、サービス拒否、その他の破壊的または犯罪的行為に使用すること。
-- お住まいの国・地域の法令に違反する目的で使用すること。
-
-### コンプライアンス
-利用者は、お住まいの国・地域のサイバーセキュリティ、データ保護、コンピュータ犯罪に関するすべての適用法令を遵守しなければなりません。本プロジェクトの使用に起因するすべての法的責任と結果は、利用者のみが負うものとします。
-
-### 免責事項
-本プロジェクトは「現状有姿（AS IS）」で提供され、いかなる種類の保証もありません。作者および貢献者は、本ツールの使用に起因する直接的・間接的な損失、データ損失、システム損傷、法的紛争について責任を負いません。本プロジェクトをダウンロード、インストール、または使用することにより、利用者は上記のすべてを読み、理解し、同意したものとみなされます。
+- **許可**: 自社・管理下・許可済み対象の評価、社内演習、開発/テスト環境の検証、学習と研究。
+- **禁止**: 未許可のシステム・サイト・オンラインサービスへのスキャン、探索、悪用、攻撃。違法な侵入、データ窃取、破壊的行為。
+- **基盤側の既定動作**: 許可範囲を宣言していないタスクは実行拒否。範囲はプライベート網のみ。基盤自身の制御プレーン（DB、管理ポート、記録プロキシ）に触れる操作は遮断。
+- **遵守責任**: テスト前に適法な許可を取得し、地域の法令を遵守してください。利用による一切の結果は利用者が負います。
+- **免責**: 「現状のまま（AS IS）」で提供し、明示・黙示の保証はありません。作者と貢献者は利用に起因する直接的・間接的損害に責任を負いません。
