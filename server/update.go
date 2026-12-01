@@ -8,6 +8,8 @@ import (
 	"log"
 	"net/http"
 	"runtime"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -61,10 +63,11 @@ func bootUpdateState() selfupdate.State {
 // The top-bar "update available" hint checks on every full page load, but the
 // unauthenticated GitHub API is 60/hour/IP — so cache it. An explicit "check" forces a refresh.
 type releaseCache struct {
-	mu  sync.Mutex
-	rel *selfupdate.Release
-	err error
-	at  time.Time
+	mu   sync.Mutex
+	rel  *selfupdate.Release
+	err  error
+	at   time.Time
+	repo string // 缓存对应的发布源；更新地址一改就必须重查，否则会拿旧仓库的结果
 }
 
 const (
@@ -75,9 +78,26 @@ const (
 
 var relCache = &releaseCache{}
 
-func (c *releaseCache) get(ctx context.Context, client *http.Client, force bool) (*selfupdate.Release, error) {
+// invalidate 丢弃缓存（更新地址变更后调用）。
+func (c *releaseCache) invalidate() {
+	c.mu.Lock()
+	c.rel, c.err, c.at, c.repo = nil, nil, time.Time{}, ""
+	c.mu.Unlock()
+}
+
+// lastAt 返回最近一次真正发起检查的时间（0 表示还没查过）。
+func (c *releaseCache) lastAt() time.Time {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.at
+}
+
+func (c *releaseCache) get(ctx context.Context, client *http.Client, repo string, force bool) (*selfupdate.Release, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if repo != c.repo {
+		force = true // 发布源变了，旧结果不能复用
+	}
 	if !force {
 		ttl := releaseTTL
 		if c.err != nil {
@@ -89,12 +109,12 @@ func (c *releaseCache) get(ctx context.Context, client *http.Client, force bool)
 	}
 	ctx, cancel := context.WithTimeout(ctx, releaseTimeout)
 	defer cancel()
-	rel, err := selfupdate.FetchLatest(ctx, client)
+	rel, err := selfupdate.FetchLatest(ctx, client, repo)
 	// A cancelled request (user closed the tab) isn't a GitHub problem — don't cache it.
 	if err != nil && ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled) {
 		return c.rel, err
 	}
-	c.rel, c.err, c.at = rel, err, time.Now()
+	c.rel, c.err, c.at, c.repo = rel, err, time.Now(), repo
 	return rel, err
 }
 
@@ -186,6 +206,146 @@ func (h *updateHub) subscribe() (<-chan updateProgress, func()) {
 // updateClient builds the GitHub client (direct, or via ANTIFOX_UPDATE_PROXY/HTTPS_PROXY).
 func updateClient() *http.Client { return selfupdate.NewClient("") }
 
+// ── 更新源与自动检查（设置项，存在 settings 表） ──
+const (
+	settingUpdateSource    = "update_source"           // GitHub owner/repo；空 = 内置默认
+	settingUpdateAutoCheck = "update_auto_check"       // 是否定时自动检查
+	settingUpdateIntervalH = "update_check_interval_h" // 自动检查间隔（小时，1..168）
+)
+
+// updateRepo 返回当前生效的发布源：设置里存的值（已归一），空/非法回退内置默认。
+func (s *Server) updateRepo() string {
+	if s.m.pg == nil {
+		return selfupdate.DefaultRepo
+	}
+	v, ok, err := s.m.pg.GetSetting(settingUpdateSource)
+	if err != nil || !ok {
+		return selfupdate.DefaultRepo
+	}
+	r, err := selfupdate.NormalizeRepo(v)
+	if err != nil || r == "" {
+		return selfupdate.DefaultRepo
+	}
+	return r
+}
+
+// updateAutoCheckOn 返回是否开启自动检查（默认开）。
+func (s *Server) updateAutoCheckOn() bool {
+	if s.m.pg == nil {
+		return false
+	}
+	return s.m.pg.GetBool(settingUpdateAutoCheck, true)
+}
+
+// updateIntervalH 返回自动检查间隔小时数（默认 6，夹在 1..168）。
+func (s *Server) updateIntervalH() int {
+	h := 6
+	if s.m.pg != nil {
+		h = s.m.pg.GetInt(settingUpdateIntervalH, 6)
+	}
+	if h < 1 {
+		h = 1
+	}
+	if h > 168 {
+		h = 168
+	}
+	return h
+}
+
+// PUT /api/update/config — 设置更新地址与自动检查（管理员专属，见 rbac_enforce 的 /update 前缀）。
+func (s *Server) updateConfig(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Source        *string `json:"source"`         // owner/repo 或 https://github.com/owner/repo；""=恢复默认
+		AutoCheck     *bool   `json:"auto_check"`     // 定时自动检查
+		IntervalHours *int    `json:"interval_hours"` // 1..168
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if s.m.pg == nil {
+		writeErr(w, 500, "数据库未就绪")
+		return
+	}
+	if req.Source != nil {
+		repo, err := selfupdate.NormalizeRepo(strings.TrimSpace(*req.Source))
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		if err := s.m.pg.SetSetting(settingUpdateSource, repo); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		relCache.invalidate() // 地址变了，立刻作废旧结果
+	}
+	if req.IntervalHours != nil {
+		h := *req.IntervalHours
+		if h < 1 || h > 168 {
+			writeErr(w, 400, "自动检查间隔需在 1～168 小时之间")
+			return
+		}
+		if err := s.m.pg.SetSetting(settingUpdateIntervalH, strconv.Itoa(h)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	if req.AutoCheck != nil {
+		if err := s.m.pg.SetBool(settingUpdateAutoCheck, *req.AutoCheck); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
+	repo := s.updateRepo()
+	log.Printf("[update] 配置已更新：源=%s 自动检查=%v 间隔=%dh", repo, s.updateAutoCheckOn(), s.updateIntervalH())
+	writeJSON(w, 200, map[string]any{
+		"repo":             repo,
+		"repo_default":     selfupdate.DefaultRepo,
+		"repo_custom":      repo != selfupdate.DefaultRepo,
+		"auto_check":       s.updateAutoCheckOn(),
+		"check_interval_h": s.updateIntervalH(),
+	})
+}
+
+// StartUpdateAutoCheck 起一个后台循环：启动后 2 分钟先查一次，之后按设置的小时数周期检查。
+// 只读不下载：发现新版本只记日志并在界面上显示，真正的升级仍由用户点「立即更新」。
+func (s *Server) StartUpdateAutoCheck() {
+	if s.m.pg == nil {
+		return
+	}
+	go func() {
+		timer := time.NewTimer(2 * time.Minute)
+		defer timer.Stop()
+		for {
+			select {
+			case <-s.ctx.Done():
+				return
+			case <-timer.C:
+			}
+			if s.updateAutoCheckOn() {
+				s.autoUpdateCheck()
+			}
+			timer.Reset(time.Duration(s.updateIntervalH()) * time.Hour)
+		}
+	}()
+}
+
+func (s *Server) autoUpdateCheck() {
+	ctx, cancel := context.WithTimeout(s.ctx, releaseTimeout)
+	defer cancel()
+	repo := s.updateRepo()
+	rel, err := relCache.get(ctx, updateClient(), repo, true)
+	if err != nil {
+		log.Printf("[update] 自动检查失败（源=%s）：%v", repo, err)
+		return
+	}
+	if cmp, ok := selfupdate.CompareVersions(BuildVersion, rel.TagName); ok && cmp < 0 {
+		log.Printf("[update] 自动检查：发现新版本 %s（当前 %s），可在「系统配置 → 版本与更新」一键升级", rel.TagName, BuildVersion)
+		return
+	}
+	log.Printf("[update] 自动检查：已是最新（%s，源=%s）", rel.TagName, repo)
+}
+
 // GET /api/update/check — latest release vs current version.
 func (s *Server) updateCheck(w http.ResponseWriter, r *http.Request) {
 	mode := "binary"
@@ -193,18 +353,26 @@ func (s *Server) updateCheck(w http.ResponseWriter, r *http.Request) {
 		mode = "docker"
 	}
 	boot := bootUpdateState()
+	repo := s.updateRepo()
 	out := map[string]any{
-		"current":     BuildVersion,
-		"mode":        mode,
-		"os":          runtime.GOOS,
-		"arch":        runtime.GOARCH,
-		"has_backup":  selfupdate.HasBackup(),
-		"repo":        selfupdate.Repo,
-		"boot_notice": boot.Detail,
-		"rolled_back": boot.RolledBack,
+		"current":          BuildVersion,
+		"mode":             mode,
+		"os":               runtime.GOOS,
+		"arch":             runtime.GOARCH,
+		"has_backup":       selfupdate.HasBackup(),
+		"repo":             repo,
+		"repo_default":     selfupdate.DefaultRepo,
+		"repo_custom":      repo != selfupdate.DefaultRepo,
+		"auto_check":       s.updateAutoCheckOn(),
+		"check_interval_h": s.updateIntervalH(),
+		"boot_notice":      boot.Detail,
+		"rolled_back":      boot.RolledBack,
 	}
 	force := r.URL.Query().Get("force") != ""
-	rel, err := relCache.get(r.Context(), updateClient(), force)
+	rel, err := relCache.get(r.Context(), updateClient(), repo, force)
+	if at := relCache.lastAt(); !at.IsZero() {
+		out["last_check_at"] = at.Format(time.RFC3339)
+	}
 	if err != nil {
 		out["error"] = err.Error()
 		writeJSON(w, 200, out)
@@ -240,7 +408,7 @@ func (s *Server) updateApply(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "running in Docker — update by pulling a new image (docker compose pull), not in-place")
 		return
 	}
-	rel, err := relCache.get(r.Context(), updateClient(), false)
+	rel, err := relCache.get(r.Context(), updateClient(), s.updateRepo(), false)
 	if err != nil {
 		writeErr(w, 502, err.Error())
 		return

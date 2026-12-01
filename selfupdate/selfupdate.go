@@ -25,17 +25,66 @@ package selfupdate
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
 
-// Repo is the release source. Hardcoded, never a config value: a configurable update
-// source on a pentest platform is a remote-code-execution channel for anyone who can
-// edit config — a door we keep shut.
-const Repo = "AntiFox-AI/antifox"
+// DefaultRepo 是内置的发布源（官方仓库）。实际用哪个仓库由平台设置 update_source 决定。
+const DefaultRepo = "AntiFox-AI/antifox"
+
+// NormalizeRepo 把用户在「系统更新」里填的更新地址归一成 owner/repo。
+//
+// 这个值过去是硬编码常量，理由是「可配置的更新源等于给能改配置的人开一条 RCE 通道」。
+// 现在要支持私有化发布（正式版发到自己的仓库），所以放开了配置，但把闸门加在别处：
+//   - 只接受 GitHub 仓库（host 必须是 github.com），非 https 直接拒绝；
+//   - 下载时 allowedHosts 仍只放行 GitHub 域名，重定向到别处直接失败；
+//   - 落盘前仍校验发布方给出的 SHA256，且新二进制要过 smoke test 才会被换上。
+//
+// 返回空字符串表示「用内置默认」。
+func NormalizeRepo(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", nil
+	}
+	if strings.Contains(s, "://") {
+		u, err := url.Parse(s)
+		if err != nil {
+			return "", fmt.Errorf("更新地址格式不正确: %w", err)
+		}
+		if u.Scheme != "https" {
+			return "", fmt.Errorf("更新地址必须使用 https")
+		}
+		host := strings.ToLower(u.Hostname())
+		if host != "github.com" && host != "www.github.com" {
+			return "", fmt.Errorf("目前只支持 GitHub 仓库地址（收到的主机是 %s）", host)
+		}
+		s = u.Path
+	} else {
+		s = strings.TrimPrefix(s, "https://")
+		s = strings.TrimPrefix(s, "http://")
+		s = strings.TrimPrefix(s, "www.github.com/")
+		s = strings.TrimPrefix(s, "github.com/")
+	}
+	s = strings.Trim(strings.TrimSpace(s), "/")
+	s = strings.TrimSuffix(s, ".git")
+	parts := strings.Split(s, "/")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", fmt.Errorf("更新地址应形如 owner/repo 或 https://github.com/owner/repo")
+	}
+	for _, p := range parts {
+		if !repoPartRe.MatchString(p) {
+			return "", fmt.Errorf("仓库名不合法: %q", p)
+		}
+	}
+	return parts[0] + "/" + parts[1], nil
+}
+
+var repoPartRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
 
 // ExitRestart is the "please relaunch me" exit code (EX_TEMPFAIL). The supervisor sees
 // it and restarts immediately without counting it as a crash. 0 = clean user stop;

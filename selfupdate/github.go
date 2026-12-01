@@ -12,7 +12,9 @@ import (
 )
 
 // latestURL is GitHub's "latest published release" endpoint (skips drafts/prereleases).
-const latestURL = "https://api.github.com/repos/" + Repo + "/releases/latest"
+func latestURL(repo string) string {
+	return "https://api.github.com/repos/" + repo + "/releases/latest"
+}
 
 const userAgent = "antifox-selfupdate"
 
@@ -98,9 +100,12 @@ func checkURL(u *url.URL) error {
 	return nil
 }
 
-// FetchLatest queries the latest published release.
-func FetchLatest(ctx context.Context, c *http.Client) (*Release, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL, nil)
+// FetchLatest 查询指定仓库的最新正式发布。repo 为空时用内置 DefaultRepo。
+func FetchLatest(ctx context.Context, c *http.Client, repo string) (*Release, error) {
+	if strings.TrimSpace(repo) == "" {
+		repo = DefaultRepo
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL(repo), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +127,7 @@ func FetchLatest(ctx context.Context, c *http.Client) (*Release, error) {
 		// Unauthenticated GitHub API is 60 req/hour/IP — easy to hit behind a shared egress.
 		return nil, fmt.Errorf("GitHub API rate-limited (60/hour), try again later")
 	case http.StatusNotFound:
-		return nil, fmt.Errorf("repo %s has no published release yet", Repo)
+		return nil, fmt.Errorf("repo %s has no published release yet", repo)
 	default:
 		return nil, fmt.Errorf("GitHub returned %d", resp.StatusCode)
 	}

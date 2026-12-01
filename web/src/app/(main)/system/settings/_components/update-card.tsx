@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import type { UpdateCheck, UpdateProgress } from "@/lib/types";
 
@@ -29,6 +30,12 @@ export function UpdateCard() {
   const [busy, setBusy] = React.useState(false); // apply/rollback in flight
   const [restarting, setRestarting] = React.useState(false);
   const esRef = React.useRef<EventSource | null>(null);
+
+  // 更新地址与自动检查（服务端存 settings 表，管理员可改）
+  const [sourceInput, setSourceInput] = React.useState("");
+  const [autoCheck, setAutoCheck] = React.useState(true);
+  const [intervalH, setIntervalH] = React.useState(6);
+  const [savingCfg, setSavingCfg] = React.useState(false);
 
   const check = React.useCallback(
     async (force: boolean) => {
@@ -54,6 +61,54 @@ export function UpdateCard() {
     check(false);
     return () => esRef.current?.close();
   }, [check]);
+
+  // 服务端返回时把配置同步进控件；自定义地址为空表示「用内置默认」
+  const infoRepo = info?.repo_custom ? info?.repo ?? "" : "";
+  React.useEffect(() => {
+    setSourceInput(infoRepo);
+  }, [infoRepo]);
+  React.useEffect(() => {
+    if (info?.auto_check !== undefined) setAutoCheck(!!info.auto_check);
+    if (info?.check_interval_h) setIntervalH(info.check_interval_h);
+  }, [info?.auto_check, info?.check_interval_h]);
+
+  async function saveSource() {
+    setSavingCfg(true);
+    try {
+      const r = await api.updateConfig({ source: sourceInput.trim() });
+      setInfo((prev) => (prev ? { ...prev, ...r } : prev));
+      toast.success(t("update.sourceSaved", { repo: r.repo }));
+      check(true); // 立刻按新地址查一次
+    } catch (e) {
+      toast.error(t("update.sourceSaveFailed", { msg: (e as Error).message }));
+    } finally {
+      setSavingCfg(false);
+    }
+  }
+
+  async function saveAutoCheck(on: boolean) {
+    setAutoCheck(on);
+    try {
+      const r = await api.updateConfig({ auto_check: on });
+      setInfo((prev) => (prev ? { ...prev, ...r } : prev));
+      toast.success(on ? t("update.autoCheckOn") : t("update.autoCheckOff"));
+    } catch (e) {
+      setAutoCheck(!on);
+      toast.error(t("update.saveFailed", { msg: (e as Error).message }));
+    }
+  }
+
+  async function saveInterval(next: number) {
+    const h = Math.min(168, Math.max(1, Math.round(next) || 6));
+    setIntervalH(h);
+    try {
+      const r = await api.updateConfig({ interval_hours: h });
+      setInfo((prev) => (prev ? { ...prev, ...r } : prev));
+      toast.success(t("update.intervalSaved", { h }));
+    } catch (e) {
+      toast.error(t("update.saveFailed", { msg: (e as Error).message }));
+    }
+  }
 
   // Poll /api/health until the reported version changes (the swap completed), then reload.
   const waitForRestart = React.useCallback(
@@ -169,6 +224,61 @@ export function UpdateCard() {
               <CheckCircle2Icon className="size-3.5" /> {t("update.upToDate")}
             </span>
           )}
+        </div>
+
+        {/* 更新地址 + 自动检查 */}
+        <div className="rounded-md border px-3 py-3">
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1.5">
+              <span className="text-xs font-medium">{t("update.sourceLabel")}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  className="h-8 min-w-[15rem] flex-1 font-mono text-xs"
+                  value={sourceInput}
+                  onChange={(e) => setSourceInput(e.target.value)}
+                  placeholder={info?.repo_default || "AntiFox-AI/antifox"}
+                  disabled={busy || restarting || savingCfg}
+                />
+                <Button variant="outline" size="sm" onClick={saveSource} disabled={busy || restarting || savingCfg}>
+                  {savingCfg && <Loader2Icon className="animate-spin" />}
+                  {t("update.sourceSave")}
+                </Button>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                {t("update.sourceHint", { def: info?.repo_default || "AntiFox-AI/antifox" })}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t pt-3 text-xs">
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  className="size-3.5 accent-primary"
+                  checked={autoCheck}
+                  onChange={(e) => saveAutoCheck(e.target.checked)}
+                  disabled={busy || restarting}
+                />
+                {t("update.autoCheckLabel")}
+              </label>
+              <span className="text-muted-foreground">{t("update.everyPrefix")}</span>
+              <Input
+                type="number"
+                min={1}
+                max={168}
+                className="h-7 w-16 text-center text-xs"
+                value={intervalH}
+                onChange={(e) => setIntervalH(Number(e.target.value) || 1)}
+                onBlur={(e) => saveInterval(Number(e.target.value) || 6)}
+                disabled={busy || restarting || !autoCheck}
+              />
+              <span className="text-muted-foreground">{t("update.hoursUnit")}</span>
+              <span className="ml-auto text-[11px] text-muted-foreground">
+                {info?.last_check_at
+                  ? t("update.lastCheck", { t: new Date(info.last_check_at).toLocaleString() })
+                  : t("update.neverChecked")}
+              </span>
+            </div>
+          </div>
         </div>
 
         {/* 上次升级结果 / 回滚提示 */}

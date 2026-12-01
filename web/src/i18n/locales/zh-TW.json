@@ -24,7 +24,21 @@
     "updated": "已更新到 {{version}}，正在重新載入頁面",
     "failed": "更新失敗：{{msg}}",
     "startFailed": "啟動更新失敗：{{msg}}",
-    "supervisorHint": "一鍵更新依賴守護行程重啟程式：裸機請用 start.sh 啟動，systemd 需設 RestartForceExitStatus=75；直接執行二進位檔時退出後不會自動拉起。Docker 使用者走 docker compose pull。"
+    "supervisorHint": "一鍵更新依賴守護行程重啟程式：裸機請用 start.sh 啟動，systemd 需設 RestartForceExitStatus=75；直接執行二進位檔時退出後不會自動拉起。Docker 使用者走 docker compose pull。",
+    "sourceLabel": "更新位址",
+    "sourceSave": "儲存",
+    "sourceHint": "GitHub 倉庫，填 owner/repo 或 https://github.com/owner/repo；留空則用官方來源 {{def}}。只支援 GitHub（下載仍驗證 SHA256）。",
+    "sourceSaved": "更新位址已儲存：{{repo}}",
+    "sourceSaveFailed": "儲存失敗：{{msg}}",
+    "saveFailed": "儲存失敗：{{msg}}",
+    "autoCheckLabel": "自動檢查更新",
+    "autoCheckOn": "已開啟自動檢查更新",
+    "autoCheckOff": "已關閉自動檢查更新",
+    "everyPrefix": "每",
+    "hoursUnit": "小時檢查一次",
+    "lastCheck": "上次檢查：{{t}}",
+    "neverChecked": "尚未檢查",
+    "intervalSaved": "自動檢查間隔已改為 {{h}} 小時"
   },
   "lang": {
     "switch": "語言"

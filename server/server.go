@@ -169,6 +169,8 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string) *Serv
 	})
 	// 任务进入终态（done/timeout）后自动出一份报告。报告是交付物，靠人记得点不现实。
 	s.engine.SetAutoReport(s.autoReportForTask)
+	// 「版本与更新」的后台自动检查：启动 2 分钟后查一次，之后按设置周期查（只读不下载）。
+	s.StartUpdateAutoCheck()
 	// Wire DB-stored prompt templates into the agents (新版方案 §3.3 / §5a). With no
 	// override row, agents keep their built-in defaults — behavior is unchanged.
 	if m.pg != nil {
@@ -615,6 +617,7 @@ func (s *Server) Handler() http.Handler {
 	// 一键更新（从 GitHub Release 拉新版、校验、暂存，重启交给守护脚本/systemd 完成换装）。
 	// apply/rollback 是高危操作，RBAC 收归 admin（见 rbac_enforce.go 的管理员专属前缀表）。
 	mux.HandleFunc("GET /api/update/check", s.updateCheck)
+	mux.HandleFunc("PUT /api/update/config", s.updateConfig)
 	mux.HandleFunc("POST /api/update/apply", s.updateApply)
 	mux.HandleFunc("POST /api/update/rollback", s.updateRollback)
 	mux.HandleFunc("GET /api/update/stream", s.updateStream)

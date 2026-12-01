@@ -24,7 +24,21 @@
     "updated": "Updated to {{version}}, reloading…",
     "failed": "Update failed: {{msg}}",
     "startFailed": "Failed to start update: {{msg}}",
-    "supervisorHint": "One-click update relies on a supervisor to restart the process: on bare metal launch via start.sh, for systemd set RestartForceExitStatus=75; running the binary directly won't relaunch after exit. Docker users use docker compose pull."
+    "supervisorHint": "One-click update relies on a supervisor to restart the process: on bare metal launch via start.sh, for systemd set RestartForceExitStatus=75; running the binary directly won't relaunch after exit. Docker users use docker compose pull.",
+    "sourceLabel": "Update source",
+    "sourceSave": "Save",
+    "sourceHint": "GitHub repository — owner/repo or https://github.com/owner/repo. Leave empty to use the official source {{def}}. GitHub only (downloads are still SHA256-verified).",
+    "sourceSaved": "Update source saved: {{repo}}",
+    "sourceSaveFailed": "Save failed: {{msg}}",
+    "saveFailed": "Save failed: {{msg}}",
+    "autoCheckLabel": "Check for updates automatically",
+    "autoCheckOn": "Automatic update check enabled",
+    "autoCheckOff": "Automatic update check disabled",
+    "everyPrefix": "every",
+    "hoursUnit": "hours",
+    "lastCheck": "Last checked: {{t}}",
+    "neverChecked": "Not checked yet",
+    "intervalSaved": "Check interval changed to {{h}} hours"
   },
   "lang": {
     "switch": "Language"

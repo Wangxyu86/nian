@@ -460,7 +460,12 @@ export interface UpdateCheck {
   html_url?: string;
   published_at?: string;
   has_backup?: boolean; // 是否存在可回滚的上一版本
-  repo?: string;
+  repo?: string; // 当前生效的发布源（owner/repo）
+  repo_default?: string; // 内置默认发布源
+  repo_custom?: boolean; // 是否已改为自定义更新地址
+  auto_check?: boolean; // 是否开启定时自动检查
+  check_interval_h?: number; // 自动检查间隔（小时）
+  last_check_at?: string; // 上次检查时间（RFC3339）
   boot_notice?: string; // 上次升级结果（回滚/校验失败等）
   rolled_back?: boolean;
   error?: string; // 检查失败原因（如 GitHub 不可达/限流）
