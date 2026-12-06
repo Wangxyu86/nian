@@ -17,7 +17,7 @@ import (
 	"time"
 	"unicode"
 
-	"antifox/db"
+	"nian/db"
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -125,12 +125,12 @@ func parseJWT(tokenStr string, key []byte) (*authClaims, bool) {
 	return &c, true
 }
 
-// extractToken reads the JWT from Authorization: Bearer, antifox_token cookie, or ?token=.
+// extractToken reads the JWT from Authorization: Bearer, nian_token cookie, or ?token=.
 func extractToken(r *http.Request) string {
 	if h := r.Header.Get("Authorization"); strings.HasPrefix(h, "Bearer ") {
 		return strings.TrimPrefix(h, "Bearer ")
 	}
-	if c, err := r.Cookie("antifox_token"); err == nil && c.Value != "" {
+	if c, err := r.Cookie("nian_token"); err == nil && c.Value != "" {
 		return c.Value
 	}
 	return r.URL.Query().Get("token")

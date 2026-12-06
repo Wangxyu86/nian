@@ -25,10 +25,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"antifox/db"
-	"antifox/engine/permission"
-	actool "antifox/engine/tool"
-	"antifox/proxyauth"
+	"nian/db"
+	"nian/engine/permission"
+	actool "nian/engine/tool"
+	"nian/proxyauth"
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
 	_ "modernc.org/sqlite"
 )
@@ -397,7 +397,7 @@ func (s *sink) Requestheaders(f *mproxy.Flow) {
 		Header: http.Header{
 			"Content-Type":    []string{"text/plain; charset=utf-8"},
 			"Content-Length":  []string{strconv.Itoa(len(body))},
-			"X-Antifox-Scope": []string{"denied"},
+			"X-Nian-Scope": []string{"denied"},
 		},
 		Body: []byte(body),
 	}

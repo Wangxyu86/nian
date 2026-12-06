@@ -1,4 +1,4 @@
-// Package selfupdate gives AntiFox a one-click, in-place upgrade: it pulls the
+// Package selfupdate gives Nian a one-click, in-place upgrade: it pulls the
 // latest release binary from GitHub, verifies it (SHA256 + smoke test), stages it,
 // and atomically swaps it in on the next start — with automatic rollback if the new
 // binary won't boot. User data is never touched (it lives in PostgreSQL + the data
@@ -13,8 +13,8 @@
 //
 // One full upgrade spans three starts:
 //
-//	① running server: /api/update/apply downloads + verifies → stages antifox.new → exit 75
-//	② supervisor relaunches old binary: Bootstrap sees antifox.new → verify + smoke → swap → exit 75
+//	① running server: /api/update/apply downloads + verifies → stages nian.new → exit 75
+//	② supervisor relaunches old binary: Bootstrap sees nian.new → verify + smoke → swap → exit 75
 //	③ supervisor relaunches (now the new binary): Bootstrap records an attempt; once it
 //	   survives SettleDelay the upgrade marker is cleared and the upgrade is confirmed
 //
@@ -35,7 +35,7 @@ import (
 )
 
 // DefaultRepo 是内置的发布源（官方仓库）。实际用哪个仓库由平台设置 update_source 决定。
-const DefaultRepo = "AntiFox-AI/antifox"
+const DefaultRepo = "Wangxyu86/nian"
 
 // NormalizeRepo 把用户在「系统更新」里填的更新地址归一成 owner/repo。
 //
@@ -100,21 +100,21 @@ const SettleDelay = 30 * time.Second
 
 // smokeEnv short-circuits Bootstrap in the child process launched by the smoke test,
 // so it never tries to apply/roll back the very files being staged.
-const smokeEnv = "ANTIFOX_SELFUPDATE_SMOKE"
+const smokeEnv = "NIAN_SELFUPDATE_SMOKE"
 
 // binaryName is the executable name inside a release archive (and on disk).
 func binaryName() string {
 	if isWindows() {
-		return "antifox.exe"
+		return "nian.exe"
 	}
-	return "antifox"
+	return "nian"
 }
 
 // AssetName is the release asset for a platform, matching the release pipeline exactly
-// (.github/workflows/release.yml names zips antifox-<tag>-<os>-<arch>.zip, where tag is
-// the full git tag INCLUDING the leading v, e.g. antifox-v2.0.2-linux-amd64.zip).
+// (.github/workflows/release.yml names zips Nian-<tag>-<os>-<arch>.zip, where tag is
+// the full git tag INCLUDING the leading v, e.g. Nian-v2.0.2-linux-amd64.zip).
 func AssetName(tag, goos, goarch string) string {
-	return fmt.Sprintf("antifox-%s-%s-%s.zip", tag, goos, goarch)
+	return fmt.Sprintf("nian-%s-%s-%s.zip", tag, goos, goarch)
 }
 
 // Paths are every file a single upgrade touches, all beside the EXECUTABLE (never the
@@ -122,11 +122,11 @@ func AssetName(tag, goos, goarch string) string {
 // files and break the swap).
 type Paths struct {
 	Dir     string // directory holding the executable
-	Current string // the running binary            antifox      / antifox.exe
-	New     string // staged new version            antifox.new  / antifox.new.exe
-	Sum     string // staged version's sha256 hex   antifox.new.sha256 / …
-	Old     string // pre-swap backup               antifox.old  / antifox.old.exe
-	Marker  string // upgrade-state marker          antifox.upgrade.json
+	Current string // the running binary            Nian      / nian.exe
+	New     string // staged new version            nian.new  / nian.new.exe
+	Sum     string // staged version's sha256 hex   nian.new.sha256 / …
+	Old     string // pre-swap backup               nian.old  / nian.old.exe
+	Marker  string // upgrade-state marker          nian.upgrade.json
 }
 
 // ResolvePaths derives all upgrade paths from the current executable. On Windows the
@@ -183,7 +183,7 @@ func writeMarker(path string, m marker) error {
 }
 
 // cleanStaged removes the staged files (on success, verify failure, or cancel) so a
-// stale antifox.new isn't retried on the next start.
+// stale nian.new isn't retried on the next start.
 func cleanStaged(p Paths) {
 	_ = os.Remove(p.New)
 	_ = os.Remove(p.Sum)

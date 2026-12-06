@@ -16,7 +16,7 @@ func latestURL(repo string) string {
 	return "https://api.github.com/repos/" + repo + "/releases/latest"
 }
 
-const userAgent = "antifox-selfupdate"
+const userAgent = "Nian-selfupdate"
 
 // allowedHosts bounds every host the upgrade path may reach. With checkURL below, any
 // redirect off this list fails — a first gate against DNS/MITM swapping the binary; the
@@ -59,14 +59,14 @@ func (r *Release) FindAsset(name string) (Asset, bool) {
 }
 
 // NewClient builds an HTTP client that only talks to GitHub hosts over verified TLS.
-// proxy (or, when empty, ANTIFOX_UPDATE_PROXY / HTTPS_PROXY) routes the request out —
+// proxy (or, when empty, NIAN_UPDATE_PROXY / HTTPS_PROXY) routes the request out —
 // useful where GitHub is only reachable through an egress proxy. We do NOT reuse the
 // default transport: the upgrade path must force TLS verification regardless of any
 // InsecureSkipVerify set elsewhere.
 func NewClient(proxy string) *http.Client {
 	tr := &http.Transport{ForceAttemptHTTP2: true, TLSHandshakeTimeout: 15 * time.Second}
 	if p := strings.TrimSpace(proxy); p == "" {
-		p = strings.TrimSpace(os.Getenv("ANTIFOX_UPDATE_PROXY"))
+		p = strings.TrimSpace(os.Getenv("NIAN_UPDATE_PROXY"))
 		if p == "" {
 			p = strings.TrimSpace(os.Getenv("HTTPS_PROXY"))
 		}
@@ -117,7 +117,7 @@ func FetchLatest(ctx context.Context, c *http.Client, repo string) (*Release, er
 
 	resp, err := c.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("reach GitHub failed (you can set a proxy via ANTIFOX_UPDATE_PROXY): %w", err)
+		return nil, fmt.Errorf("reach GitHub failed (you can set a proxy via NIAN_UPDATE_PROXY): %w", err)
 	}
 	defer resp.Body.Close()
 

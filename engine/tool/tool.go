@@ -9,8 +9,8 @@ import (
 	"context"
 	"encoding/json"
 
-	"antifox/engine/llm"
-	"antifox/engine/permission"
+	"nian/engine/llm"
+	"nian/engine/permission"
 )
 
 // ProgressInfo is an incremental progress update emitted during a long tool run.

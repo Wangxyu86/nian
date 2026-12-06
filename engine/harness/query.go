@@ -9,9 +9,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"antifox/engine/llm"
-	"antifox/engine/permission"
-	"antifox/engine/tool"
+	"nian/engine/llm"
+	"nian/engine/permission"
+	"nian/engine/tool"
 )
 
 // QueryInput is a fully-resolved request to run the loop.

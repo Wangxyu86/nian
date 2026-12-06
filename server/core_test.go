@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"antifox/db"
+	"nian/db"
 )
 
 // TestCoreTaskLifecyclePG exercises the migrated core (tasks/exploration on PG)

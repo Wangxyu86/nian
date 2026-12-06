@@ -12,9 +12,9 @@ import (
 	"io"
 	"sync"
 
-	"antifox/engine/llm"
-	"antifox/engine/permission"
-	"antifox/engine/tool"
+	"nian/engine/llm"
+	"nian/engine/permission"
+	"nian/engine/tool"
 )
 
 // ToolName builds the three-segment MCP tool name.
@@ -180,7 +180,7 @@ func (c *Client) initialize(ctx context.Context) error {
 	_, err := c.conn.call(ctx, "initialize", map[string]any{
 		"protocolVersion": "2024-11-05",
 		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": "antifox", "version": "0.2"},
+		"clientInfo":      map[string]any{"name": "nian", "version": "0.2"},
 	})
 	if err != nil {
 		return err

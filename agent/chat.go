@@ -6,13 +6,13 @@ import (
 	"path/filepath"
 	"time"
 
-	"antifox/engine/agentcore"
-	"antifox/engine/llm"
-	"antifox/engine/permission"
-	actool "antifox/engine/tool"
-	"antifox/engine/transcript"
-	"antifox/db"
-	"antifox/guard"
+	"nian/engine/agentcore"
+	"nian/engine/llm"
+	"nian/engine/permission"
+	actool "nian/engine/tool"
+	"nian/engine/transcript"
+	"nian/db"
+	"nian/guard"
 )
 
 // ChatAgent is the generic, task-independent conversational runner behind the chat

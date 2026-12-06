@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"antifox/engine/llm"
-	actool "antifox/engine/tool"
+	"nian/engine/llm"
+	actool "nian/engine/tool"
 )
 
 func TestDeferredSystem_NoGlobal(t *testing.T) {

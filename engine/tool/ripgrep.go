@@ -23,8 +23,8 @@ import (
 //     grep is used, so search always works.
 //
 // Env controls:
-//   - ANTIFOX_DISABLE_RIPGREP=1     force the pure-Go implementation (also used by tests)
-//   - ANTIFOX_RIPGREP_NO_INSTALL=1  use an existing rg but never auto-install
+//   - NIAN_DISABLE_RIPGREP=1     force the pure-Go implementation (also used by tests)
+//   - NIAN_RIPGREP_NO_INSTALL=1  use an existing rg but never auto-install
 
 var (
 	rgOnce     sync.Once
@@ -35,7 +35,7 @@ var (
 // grep should be used. The heavy resolution (detect + optional npm install) runs
 // at most once per process.
 func RipgrepPath() string {
-	if os.Getenv("ANTIFOX_DISABLE_RIPGREP") != "" {
+	if os.Getenv("NIAN_DISABLE_RIPGREP") != "" {
 		return ""
 	}
 	rgOnce.Do(func() { rgResolved = resolveRipgrep() })
@@ -51,7 +51,7 @@ func resolveRipgrep() string {
 	if p, err := exec.LookPath("rg"); err == nil {
 		return p
 	}
-	if os.Getenv("ANTIFOX_RIPGREP_NO_INSTALL") != "" {
+	if os.Getenv("NIAN_RIPGREP_NO_INSTALL") != "" {
 		return ""
 	}
 	return installRipgrepViaNpm()

@@ -1,4 +1,4 @@
-# Contributing to AntiFox
+# Contributing to Nian
 
 [中文](#中文) | [English](#english)
 
@@ -21,11 +21,11 @@ rm -rf server/webui/dist && mkdir -p server/webui/dist && cp -r web/out/. server
 rm -rf server/skillsdist && mkdir -p server/skillsdist && cp -r skills/. server/skillsdist/ && rm -rf server/skillsdist/report-generation
 
 # 3. 编译单二进制（前端 + skill 内嵌）
-CGO_ENABLED=0 go build -tags embedui -o antifox ./cmd/antifox
+CGO_ENABLED=0 go build -tags embedui -o Nian ./cmd/Nian
 
 # 4. 运行（数据库连接用环境变量；dataDir 用持久目录）
-export ANTIFOX_PG_DSN="postgres://antifox:antifox@localhost:5432/antifox?sslmode=disable"
-./antifox -addr :8787 -data ~/antifox-data
+export NIAN_PG_DSN="postgres://Nian:Nian@localhost:5432/Nian?sslmode=disable"
+./Nian -addr :8787 -data ~/Nian-data
 ```
 
 打开 http://localhost:8787 ，首次进入 `/setup` 设置管理员密码。
@@ -67,11 +67,11 @@ rm -rf server/webui/dist && mkdir -p server/webui/dist && cp -r web/out/. server
 rm -rf server/skillsdist && mkdir -p server/skillsdist && cp -r skills/. server/skillsdist/ && rm -rf server/skillsdist/report-generation
 
 # 3. Build the single binary (frontend + skills embedded)
-CGO_ENABLED=0 go build -tags embedui -o antifox ./cmd/antifox
+CGO_ENABLED=0 go build -tags embedui -o Nian ./cmd/Nian
 
 # 4. Run (database via env var; use a persistent dataDir)
-export ANTIFOX_PG_DSN="postgres://antifox:antifox@localhost:5432/antifox?sslmode=disable"
-./antifox -addr :8787 -data ~/antifox-data
+export NIAN_PG_DSN="postgres://Nian:Nian@localhost:5432/Nian?sslmode=disable"
+./Nian -addr :8787 -data ~/Nian-data
 ```
 
 Open http://localhost:8787 ; on first run go to `/setup` to set the admin password.

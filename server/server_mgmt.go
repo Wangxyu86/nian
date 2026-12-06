@@ -19,9 +19,9 @@ import (
 	"text/template/parse"
 	"time"
 
-	"antifox/engine/skill"
-	"antifox/agent"
-	"antifox/db"
+	"nian/engine/skill"
+	"nian/agent"
+	"nian/db"
 )
 
 // reSkillName is the base character-set pattern; validSkillName enforces

@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	actool "antifox/engine/tool"
-	"antifox/agent"
-	"antifox/db"
+	actool "nian/engine/tool"
+	"nian/agent"
+	"nian/db"
 )
 
 // hasSkillTool reports whether the packed tool set contains the Skill meta-tool.

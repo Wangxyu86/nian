@@ -1,4 +1,4 @@
-// Package db is the PostgreSQL data source for AntiFox (取代旧 graph 单文件 SQLite)。
+// Package db is the PostgreSQL data source for Nian (取代旧 graph 单文件 SQLite)。
 // 它打开连接、应用 schema、并 seed 内置 agent 与变量目录。
 package db
 
@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"antifox/config"
+	"nian/config"
 	_ "github.com/jackc/pgx/v5/stdlib" // pgx database/sql driver ("pgx")
 )
 
@@ -27,7 +27,7 @@ const (
 )
 
 // DSN resolves the PostgreSQL connection string and reports where it came from.
-// Precedence: env ANTIFOX_PG_DSN > config file (config.json). There is no
+// Precedence: env NIAN_PG_DSN > config file (config.json). There is no
 // built-in default — it errors if neither source is configured.
 func DSN() (dsn, source string, err error) {
 	return config.PostgresDSN()
@@ -148,7 +148,7 @@ var builtinAgents = []builtinAgent{
 	{"worker", "执行", "worker", "领取一条意图执行，把发现的事实/漏洞写回知识图谱后停止。", []promptVar{
 		{"ProxyAddr", "记录代理地址(驱动 if 双文案)", "127.0.0.1:8080", "runtime"},
 		{"WorkerName", "worker 自我标识(可选)", "worker-1", "runtime"},
-	}, false, intp(1200)}, // worker 单轮墙钟默认 1200s（硬目标/慢网常超 600s；参考 AntiFox 0.3.3）
+	}, false, intp(1200)}, // worker 单轮墙钟默认 1200s（硬目标/慢网常超 600s；参考 Nian 0.3.3）
 	// Auto:内置「平台操作」agent。不参与渗透编排循环,经对话页驱动,用工具操作平台。
 	{"auto", "Auto", "assistant", "平台操作助手：用工具管理任务(建/看/暂停/给提示)与资产，并可创建/修改 skill、自定义工具、MCP。", nil, false, nil},
 	// 渗透测试:内置「独立渗透」agent。经对话页驱动,一人从侦察到收尾走完整条渗透链,自己规划自己执行自己验证。默认开启交互式 shell。
@@ -207,7 +207,7 @@ ON CONFLICT (name) DO NOTHING`,
 INSERT INTO mcp_servers(name, transport, command, args, env, enabled, description)
 VALUES ('filesystem', 'stdio', 'npx', $1, '{}', true, '读写本地文件系统——在渗透测试中存取载荷、脚本输出、发现的配置文件等')
 ON CONFLICT (name) DO NOTHING`,
-		`["@modelcontextprotocol/server-filesystem","/tmp/antifox-fs"]`); err != nil {
+		`["@modelcontextprotocol/server-filesystem","/tmp/Nian-fs"]`); err != nil {
 		return fmt.Errorf("seed filesystem mcp: %w", err)
 	}
 	// github: recon via GitHub API — search repos, find exposed secrets, analyze code.
@@ -280,7 +280,7 @@ CREATE INDEX IF NOT EXISTS idx_knowledge_chunks_model ON knowledge_chunks(embed_
 // that MCP is enabled/configured.
 var builtinSkillVisibility = map[string][]string{
 	"api-recon": {"auto", "pentest", "worker"},
-	// 迁移自旧 AntiFox 的渗透测试方法论库（工具无关，经 Bash 用公开命令行工具）。
+	// 迁移自旧 Nian 的渗透测试方法论库（工具无关，经 Bash 用公开命令行工具）。
 	// 默认对测试类 agent 可见（worker/auto/pentest）；planner/mainagent 保持干净。
 	// incident-response(蓝队向) 与 security-awareness-training(培训向) 有意不默认可见——
 	// 已安装，用户需要时在 Skills 页按 agent 开启。

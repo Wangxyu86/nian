@@ -5,8 +5,8 @@ import (
 	"log"
 	"strings"
 
-	"antifox/agent"
-	"antifox/db"
+	"nian/agent"
+	"nian/db"
 )
 
 type goalSpec struct {

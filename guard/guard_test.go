@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"antifox/engine/hook"
+	"nian/engine/hook"
 )
 
 func TestPreToolUseGating(t *testing.T) {

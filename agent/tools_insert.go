@@ -6,10 +6,10 @@ import (
 	"net/url"
 	"strings"
 
-	actool "antifox/engine/tool"
-	"antifox/db"
-	"antifox/honeypot"
-	"antifox/knowledge"
+	actool "nian/engine/tool"
+	"nian/db"
+	"nian/honeypot"
+	"nian/knowledge"
 )
 
 // assetHost 取 URL 的主机部分，取不到返回空串（蜜罐签名匹配用）。

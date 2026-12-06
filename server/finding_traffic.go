@@ -3,7 +3,7 @@ package server
 import (
 	"net/http"
 
-	"antifox/traffic"
+	"nian/traffic"
 )
 
 // 漏洞↔流量关联接口。关联在 PG，报文元数据从流量库(SQLite)按 id 解析。

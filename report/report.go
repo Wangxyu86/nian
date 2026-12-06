@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"antifox/db"
+	"nian/db"
 )
 
 // Input bundles what the report needs.

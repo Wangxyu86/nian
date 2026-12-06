@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 
-	"antifox/engine/agentcore"
-	"antifox/engine/harness"
-	"antifox/engine/llm"
-	"antifox/engine/permission"
-	actool "antifox/engine/tool"
-	"antifox/engine/transcript"
-	"antifox/db"
+	"nian/engine/agentcore"
+	"nian/engine/harness"
+	"nian/engine/llm"
+	"nian/engine/permission"
+	actool "nian/engine/tool"
+	"nian/engine/transcript"
+	"nian/db"
 )
 
 // MainAgent is the thin human-interface orchestrator (docs §4.2 / §7). The human

@@ -35,11 +35,11 @@ import (
 	"sync"
 	"time"
 
-	"antifox/agent"
-	pgdb "antifox/db"
-	"antifox/engine/llm"
-	"antifox/engine/transcript"
-	"antifox/sidequestion"
+	"nian/agent"
+	pgdb "nian/db"
+	"nian/engine/llm"
+	"nian/engine/transcript"
+	"nian/sidequestion"
 )
 
 type sideRun struct {
@@ -95,7 +95,7 @@ func (s *Server) initSideQuestions() {
 		runs:    map[string]sideRun{},
 		done:    make(chan struct{}),
 	}
-	if n, err := strconv.Atoi(os.Getenv("ANTIFOX_BTW_MAX_OUTPUT_TOKENS")); err == nil && n >= 256 && n <= 32768 {
+	if n, err := strconv.Atoi(os.Getenv("NIAN_BTW_MAX_OUTPUT_TOKENS")); err == nil && n >= 256 && n <= 32768 {
 		s.side.outputTokens = n
 	}
 	if s.m.pg == nil {

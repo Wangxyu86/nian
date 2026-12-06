@@ -9,10 +9,10 @@ import (
 	"sync"
 	"time"
 
-	"antifox/engine/mcp"
-	actool "antifox/engine/tool"
-	"antifox/db"
-	"antifox/mcphttp"
+	"nian/engine/mcp"
+	actool "nian/engine/tool"
+	"nian/db"
+	"nian/mcphttp"
 )
 
 // mcpClient is the shared surface of a connected MCP server (stdio or remote http),

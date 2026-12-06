@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"antifox/engine/permission"
-	"antifox/engine/tool"
+	"nian/engine/permission"
+	"nian/engine/tool"
 )
 
 // Tools returns the RecallMemory and RecordMemory tools bound to a store.

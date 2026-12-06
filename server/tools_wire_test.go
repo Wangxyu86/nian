@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"testing"
 
-	actool "antifox/engine/tool"
-	"antifox/agent"
-	"antifox/db"
+	actool "nian/engine/tool"
+	"nian/agent"
+	"nian/db"
 )
 
 func names(tools []actool.CoreTool) map[string]actool.CoreTool {

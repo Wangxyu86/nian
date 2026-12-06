@@ -7,11 +7,11 @@ import (
 	"strconv"
 	"strings"
 
-	acperm "antifox/engine/permission"
-	actool "antifox/engine/tool"
-	"antifox/db"
-	"antifox/knowledge"
-	"antifox/verify"
+	acperm "nian/engine/permission"
+	actool "nian/engine/tool"
+	"nian/db"
+	"nian/knowledge"
+	"nian/verify"
 )
 
 // compactIntents distills intents to {id, summary, state, asset_ids, parents,
@@ -1285,7 +1285,7 @@ func (t *ToolSet) PlannerTools() []actool.CoreTool {
 
 // looksLikeSummaryNotVuln 判断一条 report_finding 是不是被当成「任务总结」在写。
 //
-// 实测：有 worker 把整份「渗透测试最终成果汇总（落盘 /opt/antifox/data/report.md）」
+// 实测：有 worker 把整份「渗透测试最终成果汇总（落盘 /opt/Nian/data/report.md）」
 // 当 finding 上报，vulnclass 写成「成果汇总（后台权限获取与凭证明文泄露）」。它不是
 // 一条可复现的漏洞，进了 findings 表就会污染报告、虚增发现数。
 //

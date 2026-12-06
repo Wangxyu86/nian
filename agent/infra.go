@@ -46,7 +46,7 @@ var infraWords = []string{
 	"开放代理", "开放的正向代理", "open proxy", "open forward proxy",
 	"正向代理", "forward proxy", "平台自身", "控制平面", "control plane",
 	"平台的代理", "记录代理", "mitmproxy", "管理接口", "管理后台接口",
-	"平台管理", "平台数据库", "antifox",
+	"平台管理", "平台数据库", "nian",
 }
 
 // looksLikeInfraFinding 判断一条 report_finding 是不是在把平台自身当漏洞。

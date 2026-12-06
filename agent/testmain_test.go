@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"antifox/db"
+	"nian/db"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 

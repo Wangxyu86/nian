@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🦊 念 · AntiFox カスタム版
+# 🦊 念 · Nian カスタム版
 
 **社内ネットワークの許可された範囲で使う AI ペネトレーションテスト基盤**
 
@@ -11,7 +11,7 @@
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/Wangxyu86/nian?color=success)](https://github.com/Wangxyu86/nian/releases/latest)
 
-<img src="screenshots/login.png" alt="念 · AntiFox" width="860" />
+<img src="screenshots/login.png" alt="念 · Nian" width="860" />
 
 </div>
 
@@ -19,7 +19,7 @@
 
 ## これは何か
 
-「念」は AntiFox をベースにした**社内向けカスタム版**で、許可された範囲のネットワーク検証と演習に使います。
+「念」は Nian をベースにした**社内向けカスタム版**で、許可された範囲のネットワーク検証と演習に使います。
 
 許可された目標を渡すと、**プランナー / ワーカー / メインエージェント**の三役が連携します。プランナーが目標をインテントに分解し、ワーカーがそのインテントを実行して結果を書き戻し、書き戻しが次のラウンドを起動する——目標が証拠で証明されるまでこれを繰り返します。リクエスト・レスポンス・結論はすべて保存され、後から一件ずつ確認できます。
 
@@ -33,15 +33,15 @@
 
 ### 1. Releases からダウンロード（推奨）
 
-**[Releases](https://github.com/Wangxyu86/nian/releases/latest)** から `antifox-v2.1.0-custom-linux-amd64.zip` を取得してください。
+**[Releases](https://github.com/Wangxyu86/nian/releases/latest)** から `Nian-v2.1.0-custom-linux-amd64.zip` を取得してください。
 
 **単一バイナリ**です（フロントエンドと全スキルを内蔵、Web サーバの別途構築は不要）:
 
 ```bash
-unzip antifox-v2.1.0-custom-linux-amd64.zip
-cd antifox-v2.1.0-custom-linux-amd64
-sudo ./install-antifox.sh        # DB 作成・systemd ユニット導入・データディレクトリ準備
-sudo systemctl start antifox
+unzip Nian-v2.1.0-custom-linux-amd64.zip
+cd Nian-v2.1.0-custom-linux-amd64
+sudo ./install-Nian.sh        # DB 作成・systemd ユニット導入・データディレクトリ準備
+sudo systemctl start Nian
 ```
 
 `http://<ホスト>:8787` を開きます。初回アクセス時は `/setup` に遷移し、**管理者パスワードをご自身で設定**します（既定のパスワードは同梱していません）。
@@ -67,7 +67,7 @@ docker compose up -d
 cd web && NEXT_EXPORT=1 npx next build && cd ..
 mkdir -p server/webui/dist && cp -r web/out/. server/webui/dist/     # フロントエンドを埋め込み
 cp -r skills/. server/skillsdist/                                     # スキルを埋め込み
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedui -trimpath -o antifox ./cmd/antifox
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedui -trimpath -o Nian ./cmd/Nian
 ```
 
 > `-tags embedui` は必須です。付け忘れると中身の無いバイナリになり、フロントエンドは 404、スキルも一切埋め込まれません。
@@ -88,7 +88,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedui -trimpath -o antifo
 | **スキルと知識ベース** | Kali ツールチートシートやラボ手順を含むスキル群、pgvector による二層検索 |
 | **三言語 UI** | 簡体字 / 繁体字 / 英語 |
 
-詳細は [`CHANGELOG-二开.md`](CHANGELOG-二开.md)（ラウンドごとの修正）、[`AntiFox-二开说明.md`](AntiFox-二开说明.md)（設定と使い方）を参照してください（いずれも中国語）。
+詳細は [`CHANGELOG-二开.md`](CHANGELOG-二开.md)（ラウンドごとの修正）、[`Nian-二开说明.md`](Nian-二开说明.md)（設定と使い方）を参照してください（いずれも中国語）。
 
 ## 画面
 
@@ -106,7 +106,7 @@ Go モノリス（`go:embed` でフロントエンドを内蔵）＋ PostgreSQL�
 
 ## 上流とライセンス
 
-本プロジェクトは [AntiFox-AI/antifox](https://github.com/AntiFox-AI/antifox) の派生で、AntiFox はさらに [ARTEX](https://github.com/Autumn-27/ARTEX)（作者 [@Autumn-27](https://github.com/Autumn-27)）に由来します。探索グラフエンジン、MITM トラフィック記録、マルチエージェント編成、レポート基盤は上流の成果であり、私たちの作業はその上でのエンジニアリング強化です。原作者と上流の貢献者に感謝します。
+本プロジェクトは [AntiFox-AI/antifox](https://github.com/AntiFox-AI/antifox) の派生で、Nian はさらに [ARTEX](https://github.com/Autumn-27/ARTEX)（作者 [@Autumn-27](https://github.com/Autumn-27)）に由来します。探索グラフエンジン、MITM トラフィック記録、マルチエージェント編成、レポート基盤は上流の成果であり、私たちの作業はその上でのエンジニアリング強化です。原作者と上流の貢献者に感謝します。
 
 **AGPL-3.0** で公開しています（[LICENSE](LICENSE)）。使用・改変・再配布（ネットワークサービスとしての提供を含む）は同ライセンスの条件に従い、上流の著作権表示を保持する必要があります。
 

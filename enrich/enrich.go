@@ -19,7 +19,7 @@ import (
 	"sync"
 	"time"
 
-	"antifox/db"
+	"nian/db"
 
 	"github.com/miekg/dns"
 	"github.com/projectdiscovery/dnsx/libs/dnsx"
@@ -230,7 +230,7 @@ func (e *Engine) doHTTP(id int64, rawURL string) {
 	if err != nil {
 		return
 	}
-	req.Header.Set("User-Agent", "antifox-enrich/1.0")
+	req.Header.Set("User-Agent", "Nian-enrich/1.0")
 	resp, err := e.client.Do(req)
 	if err != nil {
 		return

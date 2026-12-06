@@ -13,8 +13,8 @@ import (
 	"strconv"
 	"strings"
 
-	"antifox/db"
-	"antifox/knowledge"
+	"nian/db"
+	"nian/knowledge"
 )
 
 func (s *Server) kb() *knowledge.Service { return knowledge.NewService(s.m.pg) }

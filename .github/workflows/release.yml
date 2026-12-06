@@ -57,25 +57,25 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
         run: |
-          BIN=antifox
-          [ "$GOOS" = "windows" ] && BIN=antifox.exe
+          BIN=Nian
+          [ "$GOOS" = "windows" ] && BIN=nian.exe
           # 内嵌 skill 库（report-generation 由 Go 侧 SeedSkillFiles 生成，故排除）
           mkdir -p server/skillsdist && cp -r skills/. server/skillsdist/ && rm -rf server/skillsdist/report-generation
           go build -tags embedui -trimpath \
             -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" \
-            -o "$BIN" ./cmd/antifox
+            -o "$BIN" ./cmd/Nian
       - name: Package
         run: |
-          NAME="antifox-${GITHUB_REF_NAME}-${{ matrix.goos }}-${{ matrix.goarch }}"
+          NAME="Nian-${GITHUB_REF_NAME}-${{ matrix.goos }}-${{ matrix.goarch }}"
           mkdir -p "$NAME"
           cp -r skills "$NAME"/
           cp config.example.json "$NAME"/
           if [ "${{ matrix.goos }}" = "windows" ]; then
-            cp antifox.exe "$NAME"/
+            cp nian.exe "$NAME"/
           else
-            cp antifox "$NAME"/
+            cp Nian "$NAME"/
             cp start.sh "$NAME"/                                  # 守护启动脚本（页面「一键更新」所需）
-            mkdir -p "$NAME/deploy" && cp deploy/antifox.service "$NAME/deploy"/  # systemd 模板
+            mkdir -p "$NAME/deploy" && cp deploy/nian.service "$NAME/deploy"/  # systemd 模板
           fi
           zip -r "$NAME.zip" "$NAME"
       - uses: actions/upload-artifact@v4
@@ -87,7 +87,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: bin-linux-${{ matrix.goarch }}
-          path: antifox
+          path: Nian
 
   # ③ 汇总所有 zip → 创建 GitHub Release
   release:
@@ -144,7 +144,7 @@ jobs:
       - uses: docker/metadata-action@v5
         id: meta
         with:
-          images: ghcr.io/${{ github.repository_owner }}/antifox
+          images: ghcr.io/${{ github.repository_owner }}/Nian
           tags: |
             type=ref,event=tag
             type=raw,value=latest

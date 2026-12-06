@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"antifox/db"
+	"nian/db"
 )
 
 // 造一个最小技能库：<root>/<name>/SKILL.md（带 frontmatter）。

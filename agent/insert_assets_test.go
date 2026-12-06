@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	"antifox/db"
+	"nian/db"
 )
 
 // testDB opens a DB connection, skipping if PG is unavailable.

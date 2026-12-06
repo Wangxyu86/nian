@@ -17,7 +17,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"antifox/engine/llm"
+	"nian/engine/llm"
 )
 
 // Memory is independent of the main snapshot. Through is a persisted ordinal,

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"antifox/engine/permission"
+	"nian/engine/permission"
 	"golang.org/x/net/html"
 )
 
@@ -185,14 +185,14 @@ func webFetchRunner(cfg WebFetchConfig) func(context.Context, json.RawMessage, *
 		if err != nil {
 			return Errorf("Error: " + err.Error()), nil
 		}
-		req.Header.Set("user-agent", "antifox/1.0")
+		req.Header.Set("user-agent", "nian/1.0")
 		resp, err := client.Do(req)
 		// One direct retry when the proxied attempt failed for a proxy-caused reason.
 		// A non-proxy error (bad host, caller timeout/cancel) is returned as-is — a
 		// direct retry wouldn't fix it. The direct response is NOT captured by the proxy.
 		if err != nil && direct != nil && proxyLikelyErr(err) {
 			if r2, e2 := http.NewRequestWithContext(cctx, http.MethodGet, in.URL, nil); e2 == nil {
-				r2.Header.Set("user-agent", "antifox/1.0")
+				r2.Header.Set("user-agent", "nian/1.0")
 				if resp2, err2 := direct.Do(r2); err2 == nil {
 					resp, err = resp2, nil
 				} else {

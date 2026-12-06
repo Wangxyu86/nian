@@ -12,15 +12,15 @@ import (
 	"strings"
 	"time"
 
-	"antifox/engine/compaction"
-	"antifox/engine/harness"
-	"antifox/engine/llm"
-	"antifox/engine/memory"
-	"antifox/engine/permission"
-	"antifox/engine/plan"
-	"antifox/engine/skill"
-	"antifox/engine/tool"
-	"antifox/engine/transcript"
+	"nian/engine/compaction"
+	"nian/engine/harness"
+	"nian/engine/llm"
+	"nian/engine/memory"
+	"nian/engine/permission"
+	"nian/engine/plan"
+	"nian/engine/skill"
+	"nian/engine/tool"
+	"nian/engine/transcript"
 )
 
 // Options configures a Session (FR-07).

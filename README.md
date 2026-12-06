@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🦊 念 · AntiFox 二开版
+# 🦊 念 · Nian 二开版
 
 **面向企业内网的授权渗透测试平台**
 
@@ -12,7 +12,7 @@
 [![Release](https://img.shields.io/github/v/release/Wangxyu86/nian?color=success)](https://github.com/Wangxyu86/nian/releases/latest)
 [![Go](https://img.shields.io/badge/Go-1.24+-00ADD8?logo=go&logoColor=white)](go.mod)
 
-<img src="screenshots/login.png" alt="念 · AntiFox" width="860" />
+<img src="screenshots/login.png" alt="念 · Nian" width="860" />
 
 </div>
 
@@ -20,7 +20,7 @@
 
 ## 这是什么
 
-「念」是我们在 AntiFox 基础上做的**内部二开版**，用于授权范围内的内网安全验证与演练。
+「念」是我们在 Nian 基础上做的**内部二开版**，用于授权范围内的内网安全验证与演练。
 
 给定一个授权目标，平台由**规划器 / 工作者 / 主控**三个角色协同推进：规划器负责把目标拆成意图，工作者领取意图去执行并把结果写回，写回触发下一轮，直到目标被证据证明为止。全程每一步请求、响应与结论都落库，事后可逐条复盘。
 
@@ -34,15 +34,15 @@
 
 ### 方式一：从 Releases 下载（推荐）
 
-到 **[Releases](https://github.com/Wangxyu86/nian/releases/latest)** 下载 `antifox-v2.1.0-custom-linux-amd64.zip`。
+到 **[Releases](https://github.com/Wangxyu86/nian/releases/latest)** 下载 `Nian-v2.1.0-custom-linux-amd64.zip`。
 
 包里是**单文件二进制**（已内嵌前端与全部技能，不需要另外部署网页服务）：
 
 ```bash
-unzip antifox-v2.1.0-custom-linux-amd64.zip
-cd antifox-v2.1.0-custom-linux-amd64
-sudo ./install-antifox.sh        # 建库、装 systemd 单元、准备数据目录
-sudo systemctl start antifox
+unzip Nian-v2.1.0-custom-linux-amd64.zip
+cd Nian-v2.1.0-custom-linux-amd64
+sudo ./install-Nian.sh        # 建库、装 systemd 单元、准备数据目录
+sudo systemctl start Nian
 ```
 
 浏览器打开 `http://<主机>:8787`，首次进入会跳到 `/setup`，**由你自己设置管理员密码——平台不预置任何默认口令**。
@@ -68,7 +68,7 @@ docker compose up -d
 cd web && NEXT_EXPORT=1 npx next build && cd ..
 mkdir -p server/webui/dist && cp -r web/out/. server/webui/dist/     # 内嵌前端
 cp -r skills/. server/skillsdist/                                     # 内嵌技能
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedui -trimpath -o antifox ./cmd/antifox
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedui -trimpath -o Nian ./cmd/Nian
 ```
 
 > **必须带 `-tags embedui`。** 少了这个标签编出来的是空壳：前端 404「未内嵌」、技能一个都不进二进制。
@@ -89,7 +89,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedui -trimpath -o antifo
 | **技能与知识库** | 内置技能库（含 Kali 工具链速查、内网靶场手册），全局 + 任务双层 pgvector 检索 |
 | **界面三语** | 简体 / 繁体 / 英文 |
 
-详细的逐轮问题与修复记录见 [`CHANGELOG-二开.md`](CHANGELOG-二开.md)，配置与使用说明见 [`AntiFox-二开说明.md`](AntiFox-二开说明.md)。
+详细的逐轮问题与修复记录见 [`CHANGELOG-二开.md`](CHANGELOG-二开.md)，配置与使用说明见 [`Nian-二开说明.md`](Nian-二开说明.md)。
 
 ## 界面
 
@@ -136,7 +136,7 @@ flowchart TB
 
 ## 上游与许可
 
-本项目基于 [AntiFox-AI/antifox](https://github.com/AntiFox-AI/antifox) 二次开发；AntiFox 又源自开源项目 [ARTEX](https://github.com/Autumn-27/ARTEX)（作者 [@Autumn-27](https://github.com/Autumn-27)）。上游的探索图引擎、MITM 流量录制、多智能体编排与报告底座是本项目的基础，我们在其之上做了面向内部授权演练的工程化改造。谨向原作者与上游贡献者致谢。
+本项目基于 [AntiFox-AI/antifox](https://github.com/AntiFox-AI/antifox) 二次开发；Nian 又源自开源项目 [ARTEX](https://github.com/Autumn-27/ARTEX)（作者 [@Autumn-27](https://github.com/Autumn-27)）。上游的探索图引擎、MITM 流量录制、多智能体编排与报告底座是本项目的基础，我们在其之上做了面向内部授权演练的工程化改造。谨向原作者与上游贡献者致谢。
 
 按上游协议，本项目以 **AGPL-3.0** 发布，详见 [LICENSE](LICENSE)。使用、修改与再分发（含以网络服务形式提供）须遵守该协议条款，并保留上游版权声明。
 

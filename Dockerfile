@@ -2,14 +2,14 @@
 #
 # 运行镜像（不在镜像里编译）：只装常用工具，放入**预编译好的 Linux 单二进制**。
 # 二进制由 CI 的 binaries job 交叉编译（纯 Go、无 QEMU），按目标架构放在
-# 构建上下文的 dist/<TARGETARCH>/antifox。这样多架构构建时 arm64 只需模拟 apt 层，
+# 构建上下文的 dist/<TARGETARCH>/Nian。这样多架构构建时 arm64 只需模拟 apt 层，
 # 不再模拟 Next/Go 编译，速度快得多。
 #
 # 本地手动构建镜像时，先自行准备二进制：
 #   cd web && npm run build:static && cd ..
 #   cp -r web/out server/webui/dist
-#   CGO_ENABLED=0 GOARCH=amd64 go build -tags embedui -o dist/amd64/antifox ./cmd/antifox
-#   docker build -t antifox:local .
+#   CGO_ENABLED=0 GOARCH=amd64 go build -tags embedui -o dist/amd64/Nian ./cmd/Nian
+#   docker build -t Nian:local .
 FROM python:3.12-slim-bookworm
 ARG TARGETARCH
 # 常用工具：ripgrep / curl / vim，加一批 recon 常备件（按需增删）。
@@ -31,12 +31,12 @@ RUN apt-get update \
 # 报告生成依赖 python-docx（Go 侧渲染 .docx 时作为子进程调用 report_builder.py）
 RUN pip install --no-cache-dir python-docx
 WORKDIR /app
-# 预编译好的对应架构二进制（dist/amd64/antifox 或 dist/arm64/antifox）
-COPY dist/${TARGETARCH}/antifox /app/antifox
-RUN chmod +x /app/antifox
+# 预编译好的对应架构二进制（dist/amd64/Nian 或 dist/arm64/Nian）
+COPY dist/${TARGETARCH}/Nian /app/Nian
+RUN chmod +x /app/Nian
 COPY skills/ /app/skills/
 # data/（SQLite + jwt.key）持久化点
 VOLUME ["/app/data"]
 EXPOSE 8787
-ENTRYPOINT ["/app/antifox"]
+ENTRYPOINT ["/app/Nian"]
 CMD ["-addr", ":8787", "-proxy", "127.0.0.1:8788"]

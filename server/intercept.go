@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"regexp"
 
-	"antifox/db"
-	"antifox/guard"
+	"nian/db"
+	"nian/guard"
 )
 
 // chatGuard returns a guard wired with the manager's interceptor, used for chat

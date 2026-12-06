@@ -1,6 +1,6 @@
-# 念（Nian）· AntiFox 二开版
+# 念（Nian）· Nian 二开版
 
-> 平台名叫「念」。代码目录、二进制名、内部键（`antifox_token` / `antifox-lang`、cookie 名）仍沿用 antifox ——
+> 平台名叫「念」。代码目录、二进制名、内部键（`nian_token` / `Nian-lang`、cookie 名）仍沿用 Nian ——
 > 改名只动品牌层，不动安装路径与已登录用户的会话。
 
 > AI 自主渗透测试平台。本仓库基于 [AntiFox](https://github.com/AntiFox-AI/antifox) v2.1.0 源码二次开发，
@@ -245,14 +245,14 @@ thinking: Now full scan excluding 5432.
 
 **第二层为什么不能省。** `traffic.verdict` 原本是「没有 `Proxy-Authorization` 头就放行」——这是为界面重发留的口子。实测 `curl -x http://127.0.0.1:8788 http://127.0.0.1:8787/api/health` 返回 `200 {"ok":true,"version":"dev"}`：**命令层看到的目标是代理地址 8788（合法），真正的目的地 8787 只是一串路径**。修法是给 `Traffic` 加一份独立的 `denyList`，按 `host:port` 全等拦截，优先于 scope gate 且无视凭证。踩过两个坑：`URL.Hostname()` 会丢端口（必须传 `URL.Host`）；`manager.New()` 里第一次装 gate 时控制平面地址还没登记，得由 `Server.SetControlPlane` 登记完再刷新一次。
 
-**第三层故意收窄。** `looksLikeInfraFinding` 要求**线索词与地址同时命中**才拒：线索词（「开放代理」「控制平面」「管理接口」「antifox」等 16 个）只在 `vulnclass + summary` 里找，只出现地址不拒。否则一条真漏洞的证据里恰好贴了句 `curl -x http://127.0.0.1:8788 ...`（它探过、发现被拦），就会被误杀。
+**第三层故意收窄。** `looksLikeInfraFinding` 要求**线索词与地址同时命中**才拒：线索词（「开放代理」「控制平面」「管理接口」「Nian」等 16 个）只在 `vulnclass + summary` 里找，只出现地址不拒。否则一条真漏洞的证据里恰好贴了句 `curl -x http://127.0.0.1:8788 ...`（它探过、发现被拦），就会被误杀。
 
 **第四层是执行层降权。** agent 的 Bash 以独立系统用户运行，不是 root：
 
 | 环境变量 | 作用 | 留空的后果 |
 |---|---|---|
-| `ANTIFOX_SANDBOX_USER` | 统一的低权用户（如 `pentester`） | 以 root 跑，与历史行为一致 |
-| `ANTIFOX_SANDBOX_USER_PREFIX` | **每任务一个用户**（`antf-67`） | 所有任务共用 `pentester`，分不出是哪个任务的 |
+| `NIAN_SANDBOX_USER` | 统一的低权用户（如 `pentester`） | 以 root 跑，与历史行为一致 |
+| `NIAN_SANDBOX_USER_PREFIX` | **每任务一个用户**（`antf-67`） | 所有任务共用 `pentester`，分不出是哪个任务的 |
 
 建用户失败是**报错停下**而不是静默退回 root——「配错了却以为生效，比没配更危险」。
 
@@ -267,8 +267,8 @@ thinking: Now full scan excluding 5432.
 $ id
 uid=999(antf-67) gid=984(antf-67) 组=984(antf-67)
 
-$ cd /opt/antifox/data/transcripts
-bash: cd: /opt/antifox/data/transcripts: Permission denied
+$ cd /opt/Nian/data/transcripts
+bash: cd: /opt/Nian/data/transcripts: Permission denied
 → agent 自己分析出：mode 0700 root:root, we are antf-67, not owner
 ```
 
@@ -289,9 +289,9 @@ bash: cd: /opt/antifox/data/transcripts: Permission denied
 **改的是品牌层，不动内部标识**：
 
 - 改：页面标题、侧边栏与登录页的 Logo、报告模板抬头、mock 数据里的样例 prompt、启动日志（`念 dev backend listening on :8787`）
-- 不改：安装路径 `/opt/antifox/`、二进制名、`antifox_token` / `antifox-lang` 两个 localStorage 键、cookie 名 —— 改了就踢掉所有已登录用户的会话，而换名字不该有这个代价
+- 不改：安装路径 `/opt/Nian/`、二进制名、`nian_token` / `Nian-lang` 两个 localStorage 键、cookie 名 —— 改了就踢掉所有已登录用户的会话，而换名字不该有这个代价
 
-**顺手修的一个坑**：`web/src/config/app-config.ts` 原来就是坏的——`copyright` 里的 `©` 被写成「漏」、`meta.title` 是一整句 GBK 乱码（`AntiFox 鈥?鑷富娓娓楅€忔祴璇曟帶鍒跺彴`），是早前某次 `Set-Content` 按 GBK 回写留下的残留。这次重写整文件一并修掉。
+**顺手修的一个坑**：`web/src/config/app-config.ts` 原来就是坏的——`copyright` 里的 `©` 被写成「漏」、`meta.title` 是一整句 GBK 乱码（`Nian 鈥?鑷富娓娓楅€忔祴璇曟帶鍒跺彴`），是早前某次 `Set-Content` 按 GBK 回写留下的残留。这次重写整文件一并修掉。
 
 ### 3.12 成本：token 花在哪、怎么省
 
@@ -326,7 +326,7 @@ bash: cd: /opt/antifox/data/transcripts: Permission denied
   # 或用 pip（venv / --break-system-packages 按发行版政策取舍）
   python3 -m pip install python-docx
   ```
-  装完用 `python3 -c 'import docx'` 验证（无输出即成功）。平台会按 `venv/bin/python3` → `PATH` 里的 `python3` 顺序找**能 import docx 的那个**，所以也可以只在 `/opt/antifox/venv/` 里装。
+  装完用 `python3 -c 'import docx'` 验证（无输出即成功）。平台会按 `venv/bin/python3` → `PATH` 里的 `python3` 顺序找**能 import docx 的那个**，所以也可以只在 `/opt/Nian/venv/` 里装。
 - 建议 4 核 8G 以上
 
 > 缺 python-docx 不影响渗透与发现落库，只影响 Word 报告；退而求其次可以在「报告管理」里用 `format=md` 出 Markdown 稿。
@@ -334,8 +334,8 @@ bash: cd: /opt/antifox/data/transcripts: Permission denied
 ### 一键安装
 
 ```bash
-# 把 antifox（二进制）、schema.sql、install-antifox.sh 放在同一目录
-sudo ./install-antifox.sh /opt/antifox
+# 把 Nian（二进制）、schema.sql、install-Nian.sh 放在同一目录
+sudo ./install-Nian.sh /opt/Nian
 ```
 
 脚本会：检查依赖 → 起 pgvector 容器 → 等数据库就绪 → 导入 schema（幂等，可重复跑）→ 生成 `run.sh` → 启动 → 自检 `/api/health` → **检查 python-docx 并给出安装指引** → 打印访问地址、**录制代理地址**和三条上手提示。
@@ -346,11 +346,11 @@ sudo ./install-antifox.sh /opt/antifox
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `ANTIFOX_PORT` | `8787` | Web 端口 |
-| `ANTIFOX_PROXY_PORT` | `应用端口 + 1` | 录制代理端口。**同机跑多个实例时必须各自指定**，否则代理会抢同一个端口 |
+| `NIAN_PORT` | `8787` | Web 端口 |
+| `NIAN_PROXY_PORT` | `应用端口 + 1` | 录制代理端口。**同机跑多个实例时必须各自指定**，否则代理会抢同一个端口 |
 | `PG_PORT` | `5432` | 数据库端口 |
-| `PG_CONTAINER` | `antifox-pg` | 数据库容器名 |
-| `ANTIFOX_ADMIN_PASSWORD` | 已废弃 | 不再预置密码；首次登录在网页「初始化」页自行设置 |
+| `PG_CONTAINER` | `Nian-pg` | 数据库容器名 |
+| `NIAN_ADMIN_PASSWORD` | 已废弃 | 不再预置密码；首次登录在网页「初始化」页自行设置 |
 
 ### 装完三步
 
@@ -462,9 +462,9 @@ A：技术上你把范围填大就行（比如 `0.0.0.0/0`）。但**不建议**
 A：本版本基于 v2.1.0 的 `deef065`。上游后续改动需要手动 merge，注意 `guard/`、`server/`、`agent/tools.go` 是本项目改动最密集的地方。
 
 **Q：怎么让平台去检查我自己 fork 的版本？**
-A：「系统配置 → 版本与更新 → 更新地址」填 `owner/repo` 或 `https://github.com/owner/repo`（只接受 GitHub，非 https 或非 github.com 一律拒绝），保存后立刻按新地址查一次。下方的「自动检查」打开后，平台每 N 小时在后台静默查一次新版本（默认 6 小时，可设 1～168 小时；只查不下载），查到会在日志里写一行 `[update] 自动检查：发现新版本 ...`，页面上也会把「发现新版本」显示出来。清空地址即回到默认仓库 `AntiFox-AI/antifox`。
+A：「系统配置 → 版本与更新 → 更新地址」填 `owner/repo` 或 `https://github.com/owner/repo`（只接受 GitHub，非 https 或非 github.com 一律拒绝），保存后立刻按新地址查一次。下方的「自动检查」打开后，平台每 N 小时在后台静默查一次新版本（默认 6 小时，可设 1～168 小时；只查不下载），查到会在日志里写一行 `[update] 自动检查：发现新版本 ...`，页面上也会把「发现新版本」显示出来。清空地址即回到默认仓库 `Wangxyu86/nian`。
 
-> 安全说明：更新源可配置这件事本身是「谁能改配置谁就能让你下载他的二进制」，所以闸门没有放松——只允许 https + GitHub 域名白名单 + 资产名必须是 `antifox-<tag>-<goos>-<goarch>.zip` + 下载后校验 SHA256 + 装完做 smoke test；且 `/api/update/*` 全部是管理员权限。不要把管理员账号给不可信的人。
+> 安全说明：更新源可配置这件事本身是「谁能改配置谁就能让你下载他的二进制」，所以闸门没有放松——只允许 https + GitHub 域名白名单 + 资产名必须是 `Nian-<tag>-<goos>-<goarch>.zip` + 下载后校验 SHA256 + 装完做 smoke test；且 `/api/update/*` 全部是管理员权限。不要把管理员账号给不可信的人。
 
 ---
 

@@ -17,18 +17,18 @@ import (
 	"sync"
 	"time"
 
-	"antifox/agent"
-	"antifox/db"
-	"antifox/engine/llm"
-	"antifox/engine/memory"
-	actool "antifox/engine/tool"
-	"antifox/engine/transcript"
-	"antifox/llmpool"
-	"antifox/report"
-	"antifox/traffic"
+	"nian/agent"
+	"nian/db"
+	"nian/engine/llm"
+	"nian/engine/memory"
+	actool "nian/engine/tool"
+	"nian/engine/transcript"
+	"nian/llmpool"
+	"nian/report"
+	"nian/traffic"
 )
 
-// Server exposes the AntiFox backend over a JSON HTTP API for the shadcn/ui
+// Server exposes the Nian backend over a JSON HTTP API for the shadcn/ui
 // frontend.
 type Server struct {
 	m      *Manager

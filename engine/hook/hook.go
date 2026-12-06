@@ -8,7 +8,7 @@ import (
 	"context"
 	"encoding/json"
 
-	"antifox/engine/llm"
+	"nian/engine/llm"
 )
 
 // EventType enumerates the eight hook points (FR-08.2).

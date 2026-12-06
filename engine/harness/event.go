@@ -6,7 +6,7 @@
 // of Events and threads context cancellation throughout.
 package harness
 
-import "antifox/engine/llm"
+import "nian/engine/llm"
 
 // EventKind classifies a loop Event.
 type EventKind string

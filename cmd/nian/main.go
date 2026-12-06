@@ -1,4 +1,4 @@
-// Command antifox runs the AntiFox backend: the dual SQLite graph stores,
+// Command Nian runs the Nian backend: the dual SQLite graph stores,
 // the event-driven exploration engine, and the JSON HTTP API consumed by the
 // shadcn/ui frontend.
 package main
@@ -17,9 +17,9 @@ import (
 	"syscall"
 	"time"
 
-	"antifox/config"
-	"antifox/selfupdate"
-	"antifox/server"
+	"nian/config"
+	"nian/selfupdate"
+	"nian/server"
 )
 
 // version is the build version, injected at release time via
@@ -48,7 +48,7 @@ func main() { os.Exit(run()) }
 func run() int {
 	// One-click update bootstrap: must run before opening any port or DB. On a staged
 	// upgrade it swaps the binary and returns Restart (we exit 75; the supervisor relaunches
-	// us). Smoke-test child processes short-circuit via ANTIFOX_SELFUPDATE_SMOKE.
+	// us). Smoke-test child processes short-circuit via NIAN_SELFUPDATE_SMOKE.
 	action, upState := selfupdate.Bootstrap()
 	server.SetBootUpdateState(upState)
 	if action == selfupdate.Restart {
@@ -78,14 +78,14 @@ func run() int {
 	if _, e := os.Stat(cfgPath); e == nil {
 		log.Printf("[config] 配置文件: %s", cfgPath)
 	} else {
-		log.Printf("[config] 配置文件: %s (不存在 — 将仅尝试环境变量 ANTIFOX_PG_DSN)", cfgPath)
+		log.Printf("[config] 配置文件: %s (不存在 — 将仅尝试环境变量 NIAN_PG_DSN)", cfgPath)
 	}
 
 	// 数据目录持久化守卫：dataDir 落在 /tmp 或系统临时目录时，重启即清空——流量/报告/转录
 	// 全部静默丢失。DB 另存(持久)，但文件数据必须在持久卷上。大声告警，避免把工作数据放临时目录。
 	if abs, _ := filepath.Abs(*dataDir); abs != "" {
 		if abs == "/tmp" || strings.HasPrefix(abs, "/tmp/") || strings.HasPrefix(abs, os.TempDir()) {
-			log.Printf("⚠️  [data] dataDir=%s 位于临时目录，重启即清空(流量/报告/转录会全部丢失)！请用 -data 指向持久目录，如 ~/antifox-data 或 /opt/antifox/data。", abs)
+			log.Printf("⚠️  [data] dataDir=%s 位于临时目录，重启即清空(流量/报告/转录会全部丢失)！请用 -data 指向持久目录，如 ~/Nian-data 或 /opt/Nian/data。", abs)
 		}
 	}
 
@@ -109,8 +109,8 @@ func run() int {
 	srv := server.New(ctx, mgr, skillDir, *dataDir)
 	// 控制平面登记：API 端口与 PG 的 host:port 都要标成「平台自身」，
 	// 让范围判定义无反顾地拒绝它们（代理端口在 New 内部登记）。
-	server.SetControlPlane(*addr, os.Getenv("ANTIFOX_PG_DSN"))
-	srv.SetControlPlane(*addr, os.Getenv("ANTIFOX_PG_DSN"))
+	server.SetControlPlane(*addr, config.EnvCompat("PG_DSN"))
+	srv.SetControlPlane(*addr, config.EnvCompat("PG_DSN"))
 	httpSrv := &http.Server{
 		Addr:              *addr,
 		Handler:           srv.Handler(),

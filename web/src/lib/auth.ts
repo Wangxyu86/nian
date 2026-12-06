@@ -1,4 +1,4 @@
-export const TOKEN_KEY = "antifox_token";
+export const TOKEN_KEY = "nian_token";
 const COOKIE_MAX_AGE = 7 * 24 * 60 * 60; // 7 天（秒）
 
 export interface CurrentUser {

@@ -7,7 +7,7 @@ import (
 	"regexp"
 	"time"
 
-	"antifox/engine/permission"
+	"nian/engine/permission"
 )
 
 // The interactive-shell tool family (opt-in; NOT in DefaultTools). ShellSessionTools

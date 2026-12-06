@@ -14,11 +14,11 @@ import (
 // agent 读到另一个客户的战果是数据泄露。改文件权限挡不住（root 能读一切），
 // 所以让日常命令以普通用户跑、需要提权的动作显式走 sudo（可审计）。
 //
-// 取值来自环境变量 ANTIFOX_SANDBOX_USER，空 = 不切换（默认，与历史行为一致，
+// 取值来自环境变量 NIAN_SANDBOX_USER，空 = 不切换（默认，与历史行为一致，
 // 因为很多部署并没有准备 pentester 用户，贸然切换会让所有命令跑不起来）。
 //
 // 注意：这个变量只在 Unix 生效（Windows 下 applyRunAs 是空实现）。
-var sandboxUser = os.Getenv("ANTIFOX_SANDBOX_USER")
+var sandboxUser = os.Getenv("NIAN_SANDBOX_USER")
 
 // SandboxUser 返回当前配置的降权用户（空表示不降权）。
 func SandboxUser() string { return sandboxUser }
@@ -43,10 +43,10 @@ func SandboxUserForTask(taskID int64) string {
 
 // sandboxUserPrefix 返回按任务分用户时的用户名前缀。
 //
-// 取值来自 ANTIFOX_SANDBOX_USER_PREFIX；空 = 不为每个任务单独建用户，
-// 退回所有任务共用一个 ANTIFOX_SANDBOX_USER（弱隔离，至少挡住 transcripts）。
+// 取值来自 NIAN_SANDBOX_USER_PREFIX；空 = 不为每个任务单独建用户，
+// 退回所有任务共用一个 NIAN_SANDBOX_USER（弱隔离，至少挡住 transcripts）。
 func sandboxUserPrefix() string {
-	return strings.TrimSpace(os.Getenv("ANTIFOX_SANDBOX_USER_PREFIX"))
+	return strings.TrimSpace(os.Getenv("NIAN_SANDBOX_USER_PREFIX"))
 }
 
 

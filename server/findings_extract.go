@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"strings"
 
-	"antifox/db"
-	"antifox/report"
+	"nian/db"
+	"nian/report"
 )
 
 // POST /api/tasks/{id}/extract-findings — back-fill findings from the transcript.
@@ -110,7 +110,7 @@ func normalizeSeverity(s string) string {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "critical", "严重", "high", "高危", "高":
 		if strings.Contains(strings.ToLower(s), "crit") || strings.Contains(s, "严重") {
-			return "high" // AntiFox severity set is high|medium|low
+			return "high" // Nian severity set is high|medium|low
 		}
 		return "high"
 	case "medium", "中危", "中", "med":

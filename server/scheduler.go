@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	"antifox/db"
+	"nian/db"
 )
 
 // Scheduler drives P3 triggers: on each tick it fires due interval triggers and

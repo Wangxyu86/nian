@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"antifox/selfupdate"
+	"nian/selfupdate"
 )
 
 // HTTP face for one-click updates. The actual download/verify/swap lives in the
@@ -24,7 +24,7 @@ import (
 // selfupdate.ExitRestart and a supervisor (start.sh / systemd RestartForceExitStatus=75
 // / the Docker entrypoint loop) relaunches it.
 
-// BuildVersion is the backend version, injected from cmd/antifox via -ldflags. "dev"
+// BuildVersion is the backend version, injected from cmd/Nian via -ldflags. "dev"
 // for local builds, which disables one-click update (CompareVersions is "not comparable").
 var BuildVersion = "dev"
 
@@ -203,7 +203,7 @@ func (h *updateHub) subscribe() (<-chan updateProgress, func()) {
 	}
 }
 
-// updateClient builds the GitHub client (direct, or via ANTIFOX_UPDATE_PROXY/HTTPS_PROXY).
+// updateClient builds the GitHub client (direct, or via NIAN_UPDATE_PROXY/HTTPS_PROXY).
 func updateClient() *http.Client { return selfupdate.NewClient("") }
 
 // ── 更新源与自动检查（设置项，存在 settings 表） ──

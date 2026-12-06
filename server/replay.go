@@ -25,9 +25,9 @@ import (
 	"strings"
 	"time"
 
-	"antifox/agent"
-	"antifox/engine/permission"
-	actool "antifox/engine/tool"
+	"nian/agent"
+	"nian/engine/permission"
+	actool "nian/engine/tool"
 )
 
 // replayMaxBody 是重放请求体的上限（2 MiB），与录制的体内联阈值保持一致。

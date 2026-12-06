@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"antifox/engine/permission"
-	actool "antifox/engine/tool"
-	"antifox/agent"
+	"nian/engine/permission"
+	actool "nian/engine/tool"
+	"nian/agent"
 )
 
 // jsonResult marshals v to a JSON tool result.
@@ -398,7 +398,7 @@ func (s *Server) seedOrchestrationTools() {
 	s.reseedAgentPrompt("mainagent", "prompt_exposure_findings_mainagent_v1", "记录暴露/信息泄露类发现 + 梳理时把已证实暴露落库")
 	s.reseedAgentPrompt("worker", "prompt_exposure_findings_worker_v1", "暴露/信息泄露类也记为发现")
 	s.reseedAgentPrompt("pentest", "prompt_exposure_findings_pentest_v1", "暴露/信息泄露类也记为发现")
-	// 参考 AntiFox 0.3.4–0.3.6 的自主性提示词改进（适配我们无 coverage 子系统的口径）：
+	// 参考 Nian 0.3.4–0.3.6 的自主性提示词改进（适配我们无 coverage 子系统的口径）：
 	s.reseedAgentPrompt("planner", "prompt_zerointent_acceptance_v1", "0意图判据重写（两类正当理由）+ 量化验收核对（未达标禁止提前收官）")
 	s.reseedAgentPrompt("worker", "prompt_negfact_threshold_v1", "否定结论证据门槛：穷尽手段前一律标 inferred，别用轻率 observed 焊死方向")
 	// 就地记录复现过程：确认漏洞时在 report_finding 填结构化 reproduction（入口/前置/有序真实步骤/来源）。
@@ -409,7 +409,7 @@ func (s *Server) seedOrchestrationTools() {
 	// 配合代码层去掉主 agent 的执行类工具（Bash/Write/Edit）——修"主 agent 绕过规划者自己执行、
 	// 且其执行在对话上下文里暂停停不下来"的问题。
 	s.reseedAgentPrompt("mainagent", "prompt_mainagent_orchestrator_only_v1", "主 agent 回归纯编排（不执行/派发优先/记录 worker 已验证发现）")
-	s.bumpWorkerRunSecondsTo1200() // worker 单轮墙钟 600→1200s（仅未被自定义的默认值；参考 AntiFox 0.3.3）
+	s.bumpWorkerRunSecondsTo1200() // worker 单轮墙钟 600→1200s（仅未被自定义的默认值；参考 Nian 0.3.3）
 	// 注：pentest 的默认工具绑定无需迁移——BuiltinToolSeeds 在全新初始化时就把
 	// list_assets/insert_assets/report_finding/list_findings/list_companies 连同
 	// pentest 一起 seed 好了（项目尚无旧库，不做迁移）。

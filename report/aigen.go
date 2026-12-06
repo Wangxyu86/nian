@@ -14,11 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"antifox/agent"
-	"antifox/db"
-	"antifox/engine/agentcore"
-	acperm "antifox/engine/permission"
-	actool "antifox/engine/tool"
+	"nian/agent"
+	"nian/db"
+	"nian/engine/agentcore"
+	acperm "nian/engine/permission"
+	actool "nian/engine/tool"
 )
 
 // complete runs one system+user → text completion on the active LLM profile.

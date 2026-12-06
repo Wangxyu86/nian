@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"strings"
 
-	"antifox/report"
+	"nian/report"
 
-	pgdb "antifox/db"
+	pgdb "nian/db"
 )
 
 // ---------- GET /api/tasks/{id}/score ----------

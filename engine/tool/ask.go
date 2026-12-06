@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"antifox/engine/permission"
+	"nian/engine/permission"
 )
 
 // Option is one selectable choice for an AskUserQuestion.

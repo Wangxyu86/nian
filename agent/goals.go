@@ -6,10 +6,10 @@ import (
 	"log"
 	"strings"
 
-	"antifox/engine/agentcore"
-	acperm "antifox/engine/permission"
-	actool "antifox/engine/tool"
-	"antifox/db"
+	"nian/engine/agentcore"
+	acperm "nian/engine/permission"
+	actool "nian/engine/tool"
+	"nian/db"
 )
 
 // goalsDefaultTmpl is the built-in EDITABLE body (段 [A]) of the goals-decomposer

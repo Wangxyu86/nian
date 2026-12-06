@@ -10,16 +10,16 @@ import (
 	"sync"
 	"time"
 
-	"antifox/db"
-	"antifox/engine/agentcore"
-	"antifox/engine/harness"
-	"antifox/engine/llm"
-	"antifox/engine/memory"
-	"antifox/engine/permission"
-	"antifox/engine/skill"
-	actool "antifox/engine/tool"
-	"antifox/engine/transcript"
-	"antifox/sidequestion"
+	"nian/db"
+	"nian/engine/agentcore"
+	"nian/engine/harness"
+	"nian/engine/llm"
+	"nian/engine/memory"
+	"nian/engine/permission"
+	"nian/engine/skill"
+	actool "nian/engine/tool"
+	"nian/engine/transcript"
+	"nian/sidequestion"
 )
 
 // Worker is an LLM work agent (docs §4.4): it claims ONE intent, completes it

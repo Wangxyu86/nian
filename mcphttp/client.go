@@ -1,4 +1,4 @@
-// Package mcphttp is a remote (Streamable HTTP) MCP client for AntiFox.
+// Package mcphttp is a remote (Streamable HTTP) MCP client for Nian.
 //
 // The core mcp package only speaks stdio; this adapts an HTTP/JSON-RPC MCP server
 // to the same tool.CoreTool shape (mcp__server__tool) WITHOUT touching the SDK.
@@ -20,9 +20,9 @@ import (
 	"sync"
 	"time"
 
-	"antifox/engine/llm"
-	"antifox/engine/permission"
-	actool "antifox/engine/tool"
+	"nian/engine/llm"
+	"nian/engine/permission"
+	actool "nian/engine/tool"
 )
 
 const protocolVersion = "2025-06-18"
@@ -82,7 +82,7 @@ func (c *Client) initialize(ctx context.Context) error {
 	if _, err := c.call(ctx, "initialize", map[string]any{
 		"protocolVersion": protocolVersion,
 		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": "antifox", "version": "0.2"},
+		"clientInfo":      map[string]any{"name": "nian", "version": "0.2"},
 	}); err != nil {
 		return err
 	}

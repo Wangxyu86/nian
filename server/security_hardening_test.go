@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"antifox/db"
+	"nian/db"
 )
 
 // TestDeletedUserTokenIsRejected pins the deny-by-default auth fix: after a user is

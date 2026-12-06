@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"antifox/db"
+	"nian/db"
 )
 
 // Service orchestrates ingestion (chunk → embed → store) and retrieval over the

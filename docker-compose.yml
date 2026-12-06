@@ -2,31 +2,31 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-antifox}
+      POSTGRES_USER: ${POSTGRES_USER:-Nian}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 设置 POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB:-antifox}
+      POSTGRES_DB: ${POSTGRES_DB:-Nian}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-antifox} -d ${POSTGRES_DB:-antifox}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-Nian} -d ${POSTGRES_DB:-Nian}"]
       interval: 5s
       timeout: 3s
       retries: 10
     restart: unless-stopped
 
-  antifox:
-    image: ghcr.io/antifox-ai/antifox:${ANTIFOX_TAG:-latest}
+  Nian:
+    image: ghcr.io/wangxyu86/nian:${NIAN_TAG:-latest}
     depends_on:
       postgres:
         condition: service_healthy
     environment:
-      ANTIFOX_PG_DSN: postgres://${POSTGRES_USER:-antifox}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-antifox}?sslmode=disable
+      NIAN_PG_DSN: postgres://${POSTGRES_USER:-Nian}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-Nian}?sslmode=disable
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      ANTIFOX_LLM_PROVIDER: ${ANTIFOX_LLM_PROVIDER:-}
-      ANTIFOX_LLM_MODEL: ${ANTIFOX_LLM_MODEL:-}
-      ANTIFOX_LLM_BASE_URL: ${ANTIFOX_LLM_BASE_URL:-}
-      ANTIFOX_LLM_PROXY: ${ANTIFOX_LLM_PROXY:-}
+      NIAN_LLM_PROVIDER: ${NIAN_LLM_PROVIDER:-}
+      NIAN_LLM_MODEL: ${NIAN_LLM_MODEL:-}
+      NIAN_LLM_BASE_URL: ${NIAN_LLM_BASE_URL:-}
+      NIAN_LLM_PROXY: ${NIAN_LLM_PROXY:-}
     ports:
       - "8787:8787"
       # 流量代理（8788）默认只绑容器内回环、不对外发布——它无客户端认证，暴露到公网会被

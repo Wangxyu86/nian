@@ -6,11 +6,11 @@ import (
 	"strings"
 	"sync"
 
-	"antifox/engine/agentcore"
-	"antifox/engine/harness"
-	"antifox/engine/llm"
-	"antifox/db"
-	"antifox/sidequestion"
+	"nian/engine/agentcore"
+	"nian/engine/harness"
+	"nian/engine/llm"
+	"nian/db"
+	"nian/sidequestion"
 )
 
 // 旁路提问（/btw）需要知道「这次跑的是谁的会话」，才能在任务跑到一半时被人

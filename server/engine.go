@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"antifox/agent"
-	"antifox/db"
-	"antifox/engine/harness"
-	"antifox/engine/llm"
-	"antifox/intercept"
+	"nian/agent"
+	"nian/db"
+	"nian/engine/harness"
+	"nian/engine/llm"
+	"nian/intercept"
 )
 
 // model_error（provider/API 故障：LLM 层瞬时重试耗尽，或流已开始后中途断流）

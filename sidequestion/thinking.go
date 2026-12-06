@@ -10,6 +10,6 @@
 // 摘要调用本身很少、且带 2048 的输出上限，可以接受。
 package sidequestion
 
-import "antifox/engine/llm"
+import "nian/engine/llm"
 
 func summarizeThinking(p llm.Provider) string { return "" }

@@ -8,14 +8,14 @@ import (
 	"sync"
 	"time"
 
-	"antifox/engine/agentcore"
-	"antifox/engine/harness"
-	"antifox/engine/llm"
-	"antifox/engine/permission"
-	actool "antifox/engine/tool"
-	"antifox/engine/transcript"
-	"antifox/db"
-	"antifox/sidequestion"
+	"nian/engine/agentcore"
+	"nian/engine/harness"
+	"nian/engine/llm"
+	"nian/engine/permission"
+	actool "nian/engine/tool"
+	"nian/engine/transcript"
+	"nian/db"
+	"nian/sidequestion"
 )
 
 // Planner is the event-driven LLM planner (docs §4.3): each time the asset or

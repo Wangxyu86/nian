@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"antifox/db"
+	"nian/db"
 )
 
 // TestMgmtAPI exercises the PostgreSQL-backed management API through the real mux.

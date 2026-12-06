@@ -1,4 +1,4 @@
-module antifox
+module nian
 
 go 1.26.3
 

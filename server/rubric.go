@@ -13,8 +13,8 @@ import (
 	"strconv"
 	"strings"
 
-	"antifox/db"
-	"antifox/report"
+	"nian/db"
+	"nian/report"
 )
 
 func (s *Server) rubricOperator(r *http.Request) string {

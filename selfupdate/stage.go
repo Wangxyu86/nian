@@ -38,7 +38,7 @@ const (
 type Progress func(ph Phase, pct int, msg string)
 
 // Stage downloads this platform's release archive, verifies it against SHA256SUMS,
-// smoke-tests the extracted binary, and stages it as antifox.new. We download the full
+// smoke-tests the extracted binary, and stages it as nian.new. We download the full
 // zip (not a bare binary) so SHA256SUMS can cover it and the archive can carry skills/
 // later. On return the caller shuts down and exits with ExitRestart.
 func Stage(ctx context.Context, c *http.Client, rel *Release, currentVersion string, prog Progress) error {
@@ -223,7 +223,7 @@ func httpGet(ctx context.Context, c *http.Client, rawURL string) (io.ReadCloser,
 	return resp.Body, nil
 }
 
-// extractBinary pulls the antifox executable out of the release archive. It matches by
+// extractBinary pulls the Nian executable out of the release archive. It matches by
 // BASENAME (not a reconstructed path) so a version mismatch in the folder name can't
 // break extraction.
 func extractBinary(zipPath, dst string) error {
@@ -266,7 +266,7 @@ func extractBinary(zipPath, dst string) error {
 // checkWritable confirms the executable's directory is writable up front, so a non-root
 // run or a system-dir install fails before downloading tens of MB rather than at swap.
 func checkWritable(dir string) error {
-	probe, err := os.CreateTemp(dir, ".antifox-update-probe-*")
+	probe, err := os.CreateTemp(dir, ".Nian-update-probe-*")
 	if err != nil {
 		return fmt.Errorf("program dir %s is not writable; cannot self-update (check permissions or update manually): %w", dir, err)
 	}

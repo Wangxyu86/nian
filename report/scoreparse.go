@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"antifox/db"
+	"nian/db"
 )
 
 // scoreParseSys 是"把评分标准原文转成结构化评分项"的提示词。

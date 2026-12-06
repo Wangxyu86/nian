@@ -1,10 +1,10 @@
-# AntiFox systemd unit (reference template).
+# Nian systemd unit (reference template).
 #
 # Install:
-#   sudo cp deploy/antifox.service /etc/systemd/system/antifox.service
-#   # edit User / paths / ANTIFOX_PG_DSN below to match your host
+#   sudo cp deploy/nian.service /etc/systemd/system/nian.service
+#   # edit User / paths / NIAN_PG_DSN below to match your host
 #   sudo systemctl daemon-reload
-#   sudo systemctl enable --now antifox
+#   sudo systemctl enable --now Nian
 #
 # One-click update: the server exits 75 ("restart me") after staging a new binary;
 # RestartForceExitStatus=75 makes systemd relaunch it, and the next boot performs the
@@ -13,23 +13,23 @@
 # Data (PostgreSQL + the data dir) is separate from the binary, so updates never touch it.
 
 [Unit]
-Description=AntiFox — AI autonomous penetration testing platform
+Description=Nian — AI autonomous penetration testing platform
 After=network-online.target postgresql.service
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=antifox
-Group=antifox
+User=Nian
+Group=Nian
 
 # The binary lives in a WRITABLE dir so one-click update can swap it in place
-# (it writes antifox.new / antifox.old alongside the running binary).
-WorkingDirectory=/opt/antifox
-ExecStart=/opt/antifox/antifox -addr :8787 -data /opt/antifox/data
+# (it writes nian.new / nian.old alongside the running binary).
+WorkingDirectory=/opt/Nian
+ExecStart=/opt/Nian/Nian -addr :8787 -data /opt/Nian/data
 
-Environment=ANTIFOX_PG_DSN=postgres://antifox:antifox@127.0.0.1:5432/antifox?sslmode=disable
+Environment=NIAN_PG_DSN=postgres://Nian:Nian@127.0.0.1:5432/Nian?sslmode=disable
 # Optional: route GitHub update requests through an egress proxy if GitHub is blocked.
-# Environment=ANTIFOX_UPDATE_PROXY=http://127.0.0.1:7890
+# Environment=NIAN_UPDATE_PROXY=http://127.0.0.1:7890
 
 # Restart on crashes AND on the exit-75 "restart requested" code (one-click update/rollback).
 # A clean stop (systemctl stop → SIGTERM → exit 0) does NOT restart.
@@ -40,7 +40,7 @@ RestartSec=2
 # Give in-flight tasks a moment to wind down on stop/restart.
 TimeoutStopSec=15
 # Let the process write its own binary + sibling files during an update.
-ReadWritePaths=/opt/antifox
+ReadWritePaths=/opt/Nian
 
 [Install]
 WantedBy=multi-user.target

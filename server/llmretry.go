@@ -14,8 +14,8 @@ import (
 	"net/http"
 	"time"
 
-	"antifox/agent"
-	"antifox/db"
+	"nian/agent"
+	"nian/db"
 )
 
 // retryPolicy reads the global policy; a nil DB yields the zero policy (all

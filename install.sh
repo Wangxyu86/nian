@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AntiFox 安装脚本：① 全部 Docker  ② 本地编译运行
+# Nian 安装脚本：① 全部 Docker  ② 本地编译运行
 set -euo pipefail
 cd "$(cd "$(dirname "$0")" && pwd)"
 
@@ -49,7 +49,7 @@ install_docker(){
   docker compose pull || true
   docker compose up -d
   ok "启动完成 → http://localhost:8787"
-  info "查看日志：docker compose logs -f antifox"
+  info "查看日志：docker compose logs -f Nian"
 }
 
 # ── ② 本地编译运行 ──────────────────────────────
@@ -61,16 +61,16 @@ install_local(){
     2)
       ensure_docker
       local pw; pw="$(ask 'Postgres 密码（回车随机）' "$(rand)")"
-      docker run -d --name antifox-pg -p 5432:5432 \
-        -e POSTGRES_USER=antifox -e POSTGRES_PASSWORD="$pw" -e POSTGRES_DB=antifox \
-        -v antifox-pg:/var/lib/postgresql/data postgres:16-alpine
-      DB_HOST=127.0.0.1 DB_PORT=5432 DB_USER=antifox DB_PASS="$pw" DB_NAME=antifox DB_SSL=disable ;;
+      docker run -d --name Nian-pg -p 5432:5432 \
+        -e POSTGRES_USER=Nian -e POSTGRES_PASSWORD="$pw" -e POSTGRES_DB=Nian \
+        -v Nian-pg:/var/lib/postgresql/data postgres:16-alpine
+      DB_HOST=127.0.0.1 DB_PORT=5432 DB_USER=Nian DB_PASS="$pw" DB_NAME=Nian DB_SSL=disable ;;
     *)
       DB_HOST="$(ask '数据库地址' 127.0.0.1)"
       DB_PORT="$(ask '端口' 5432)"
-      DB_USER="$(ask '账号' antifox)"
+      DB_USER="$(ask '账号' Nian)"
       DB_PASS="$(ask '密码' '')"
-      DB_NAME="$(ask '数据库名' antifox)"
+      DB_NAME="$(ask '数据库名' Nian)"
       DB_SSL="$(ask 'sslmode (disable/require)' disable)" ;;
   esac
 
@@ -99,19 +99,19 @@ JSON
     ( cd web && npm ci && npm run build:static )
     rm -rf server/webui/dist && mkdir -p server/webui/dist && cp -r web/out/. server/webui/dist/
     info "编译内嵌单二进制…"
-    CGO_ENABLED=0 go build -tags embedui -trimpath -o antifox ./cmd/antifox
+    CGO_ENABLED=0 go build -tags embedui -trimpath -o Nian ./cmd/Nian
   else
     warn "未检测到 npm：将编译**不内嵌前端**的后端（前端需另跑 npm run dev）"
-    CGO_ENABLED=0 go build -o antifox ./cmd/antifox
+    CGO_ENABLED=0 go build -o Nian ./cmd/Nian
   fi
-  ok "编译完成 → ./antifox"
+  ok "编译完成 → ./Nian"
 
   info "启动…（Ctrl-C 退出）"
-  ./antifox
+  ./Nian
 }
 
 echo "=============================="
-echo "  AntiFox 安装"
+echo "  Nian 安装"
 echo "  1) 全部 Docker 安装"
 echo "  2) 本地运行（go 编译）"
 echo "=============================="

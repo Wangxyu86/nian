@@ -1,4 +1,4 @@
-// AntiFox domain model — types used across the UI.
+// Nian domain model — types used across the UI.
 // Derived from the functional spec (section 7: 关键数据形状).
 
 export type TaskStatus = "created" | "running" | "paused" | "done" | "failed" | "timeout" | "blocked";

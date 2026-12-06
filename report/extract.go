@@ -10,7 +10,7 @@ import (
 	"fmt"
 	"strings"
 
-	"antifox/db"
+	"nian/db"
 )
 
 // ExtractedFinding is one vuln pulled from the transcript.

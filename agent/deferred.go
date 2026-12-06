@@ -3,8 +3,8 @@ package agent
 import (
 	"encoding/json"
 
-	"antifox/engine/llm"
-	actool "antifox/engine/tool"
+	"nian/engine/llm"
+	actool "nian/engine/tool"
 )
 
 // deferredSystem builds an agent's system-prompt segments and cache boundary from

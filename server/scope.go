@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	pgdb "antifox/db"
-	"antifox/agent"
-	"antifox/scope"
+	pgdb "nian/db"
+	"nian/agent"
+	"nian/scope"
 )
 
 // scopeCache 为单个任务按需加载授权范围，并做短 TTL 缓存。
@@ -179,10 +179,10 @@ func addControlPlaneFromDSN(dsn string) {
 // 的口子，agent 就会把这些实例当成靶场的一部分去打 —— 实测出现过任务去打同一台
 // 机器上另一个平台实例的管理口和记录代理，还把它的特征当成了靶场的技术栈。
 //
-// 格式：ANTIFOX_CONTROL_PLANE="127.0.0.1:8795,127.0.0.1:8796"（逗号、分号或空白分隔）。
+// 格式：NIAN_CONTROL_PLANE="127.0.0.1:8795,127.0.0.1:8796"（逗号、分号或空白分隔）。
 // 只接受带端口的项，规则与 addControlPlane 一致。
 func addControlPlaneFromEnv() {
-	for _, item := range strings.FieldsFunc(os.Getenv("ANTIFOX_CONTROL_PLANE"), func(r rune) bool {
+	for _, item := range strings.FieldsFunc(os.Getenv("NIAN_CONTROL_PLANE"), func(r rune) bool {
 		return r == ',' || r == ';' || r == ' ' || r == '\n' || r == '\t' || r == '\r'
 	}) {
 		addControlPlane(item)

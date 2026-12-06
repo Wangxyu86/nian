@@ -236,7 +236,7 @@ export function UpdateCard() {
                   className="h-8 min-w-[15rem] flex-1 font-mono text-xs"
                   value={sourceInput}
                   onChange={(e) => setSourceInput(e.target.value)}
-                  placeholder={info?.repo_default || "AntiFox-AI/antifox"}
+                  placeholder={info?.repo_default || "Nian-AI/Nian"}
                   disabled={busy || restarting || savingCfg}
                 />
                 <Button variant="outline" size="sm" onClick={saveSource} disabled={busy || restarting || savingCfg}>
@@ -245,7 +245,7 @@ export function UpdateCard() {
                 </Button>
               </div>
               <p className="text-[11px] text-muted-foreground">
-                {t("update.sourceHint", { def: info?.repo_default || "AntiFox-AI/antifox" })}
+                {t("update.sourceHint", { def: info?.repo_default || "Nian-AI/Nian" })}
               </p>
             </div>
 

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"antifox/engine/permission"
+	"nian/engine/permission"
 	"golang.org/x/net/html"
 )
 

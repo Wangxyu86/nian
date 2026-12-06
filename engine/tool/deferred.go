@@ -8,7 +8,7 @@ import (
 	"strings"
 	"sync"
 
-	"antifox/engine/permission"
+	"nian/engine/permission"
 )
 
 // Deferred tools: a mechanism to keep a tool callable while withholding its schema

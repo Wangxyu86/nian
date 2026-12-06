@@ -33,7 +33,7 @@ type State struct {
 
 // Bootstrap runs at the very top of main, before opening any port or database.
 //
-//	① antifox.new exists   → verify + smoke, swap and request restart; else discard and run old
+//	① nian.new exists   → verify + smoke, swap and request restart; else discard and run old
 //	② only the marker left → just swapped; count an attempt, roll back after too many failures
 //	③ nothing              → normal start
 func Bootstrap() (Action, State) {

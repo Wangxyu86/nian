@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"antifox/agent"
-	"antifox/db"
+	"nian/agent"
+	"nian/db"
 )
 
 // 任务级超时协调器(见 docs/任务级超时与收尾设计.md §4/§8.5)。

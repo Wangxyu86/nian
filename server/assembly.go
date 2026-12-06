@@ -9,11 +9,11 @@ import (
 	"strings"
 	"time"
 
-	"antifox/engine/skill"
-	actool "antifox/engine/tool"
-	"antifox/agent"
-	"antifox/db"
-	"antifox/traffic"
+	"nian/engine/skill"
+	actool "nian/engine/tool"
+	"nian/agent"
+	"nian/db"
+	"nian/traffic"
 )
 
 // seedNewSkillVisibility 扫描技能目录，把「磁盘上有、但 builtinSkillVisibility 没列」的

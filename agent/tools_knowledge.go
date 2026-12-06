@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	actool "antifox/engine/tool"
+	actool "nian/engine/tool"
 
-	"antifox/knowledge"
+	"nian/knowledge"
 )
 
 // SetKnowledgeStore wires the knowledge-base service so search_knowledge /

@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"strings"
 
-	"antifox/engine/skill"
+	"nian/engine/skill"
 )
 
 func main() {
-	reg, err := skill.LoadDir(`E:\DeepSeek工作区\antifox-src\skills`)
+	reg, err := skill.LoadDir(`E:\DeepSeek工作区\Nian-src\skills`)
 	if err != nil {
 		fmt.Println("LoadDir err:", err)
 		return

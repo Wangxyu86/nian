@@ -17,8 +17,8 @@ import (
 	"strconv"
 	"strings"
 
-	"antifox/db"
-	"antifox/knowledge"
+	"nian/db"
+	"nian/knowledge"
 )
 
 const maxProjectDocUpload = 16 << 20 // 16 MiB per file

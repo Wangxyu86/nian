@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"antifox/scope"
+	"nian/scope"
 )
 
 func newChecker(t *testing.T, lines ...string) *scope.Checker {

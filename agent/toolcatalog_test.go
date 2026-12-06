@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	actool "antifox/engine/tool"
+	actool "nian/engine/tool"
 )
 
 // TestBuiltinToolSeeds ensures the catalog builds from a nil-store ToolSet without

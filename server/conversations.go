@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"antifox/db"
-	"antifox/intercept"
+	"nian/db"
+	"nian/intercept"
 )
 
 // ---------- conversations (chat page) ----------

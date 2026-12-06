@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🦊 Nian · AntiFox (custom build)
+# 🦊 Nian · Nian (custom build)
 
 **An AI-driven pentest platform for authorized internal networks**
 
@@ -11,7 +11,7 @@ Recon to report delivery, driven by multiple agents · every step recorded · in
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/Wangxyu86/nian?color=success)](https://github.com/Wangxyu86/nian/releases/latest)
 
-<img src="screenshots/login-en.png" alt="Nian · AntiFox" width="860" />
+<img src="screenshots/login-en.png" alt="Nian · Nian" width="860" />
 
 </div>
 
@@ -19,7 +19,7 @@ Recon to report delivery, driven by multiple agents · every step recorded · in
 
 ## What this is
 
-This is our **in-house custom build** on top of AntiFox, used for authorized internal-network security testing and exercises.
+This is our **in-house custom build** on top of Nian, used for authorized internal-network security testing and exercises.
 
 Given an authorized target, three roles work together: the **planner** turns the goal into intents, **workers** execute those intents and write results back, and each write-back triggers the next round until the goal is proven by evidence. Every request, response and conclusion is persisted, so the whole run can be reviewed afterwards.
 
@@ -33,15 +33,15 @@ What we focused on is not "find more" but **controlled scope, trustworthy verdic
 
 ### 1. Download from Releases (recommended)
 
-Get `antifox-v2.1.0-custom-linux-amd64.zip` from **[Releases](https://github.com/Wangxyu86/nian/releases/latest)**.
+Get `Nian-v2.1.0-custom-linux-amd64.zip` from **[Releases](https://github.com/Wangxyu86/nian/releases/latest)**.
 
 It is a **single binary** (frontend and all skills are embedded):
 
 ```bash
-unzip antifox-v2.1.0-custom-linux-amd64.zip
-cd antifox-v2.1.0-custom-linux-amd64
-sudo ./install-antifox.sh        # create DB, install systemd unit, prepare data dir
-sudo systemctl start antifox
+unzip Nian-v2.1.0-custom-linux-amd64.zip
+cd Nian-v2.1.0-custom-linux-amd64
+sudo ./install-Nian.sh        # create DB, install systemd unit, prepare data dir
+sudo systemctl start Nian
 ```
 
 Open `http://<host>:8787`. On first visit you are sent to `/setup` to **set your own admin password — no default credentials ship with the platform**.
@@ -67,7 +67,7 @@ Prerequisites: Go 1.24+ / Node 20+ / PostgreSQL / Python 3 (report rendering).
 cd web && NEXT_EXPORT=1 npx next build && cd ..
 mkdir -p server/webui/dist && cp -r web/out/. server/webui/dist/     # embed frontend
 cp -r skills/. server/skillsdist/                                     # embed skills
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedui -trimpath -o antifox ./cmd/antifox
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedui -trimpath -o Nian ./cmd/Nian
 ```
 
 > The `-tags embedui` flag is mandatory. Without it you get a stub: the frontend returns 404 and no skills are embedded.
@@ -88,7 +88,7 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedui -trimpath -o antifo
 | **Skills & knowledge base** | Built-in skill library (Kali toolkit cheatsheet, lab handbook) with two-tier pgvector retrieval |
 | **Trilingual UI** | Simplified Chinese / Traditional Chinese / English |
 
-See [`CHANGELOG-二开.md`](CHANGELOG-二开.md) for round-by-round fixes and [`AntiFox-二开说明.md`](AntiFox-二开说明.md) for configuration details (both in Chinese).
+See [`CHANGELOG-二开.md`](CHANGELOG-二开.md) for round-by-round fixes and [`Nian-二开说明.md`](Nian-二开说明.md) for configuration details (both in Chinese).
 
 ## Screenshots
 

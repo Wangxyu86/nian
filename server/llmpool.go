@@ -4,14 +4,14 @@ import (
 	"log"
 	"time"
 
-	"antifox/agent"
-	"antifox/db"
-	"antifox/llmpool"
+	"nian/agent"
+	"nian/db"
+	"nian/llmpool"
 
-	"antifox/engine/llm"
+	"nian/engine/llm"
 )
 
-// LLM 轮询(故障转移)服务端接线（移植自 AntiFox 0.3.3，适配 antifox 单二进制）：
+// LLM 轮询(故障转移)服务端接线（移植自 Nian 0.3.3，适配 Nian 单二进制）：
 //   - 只有【全局激活配置】这条路径(未 pin、未绑定)才轮询；
 //   - 链序 = 激活配置(永远居首) → 其余按 priority DESC，排除 pool_exclude 的；
 //   - 熔断状态进程级共享(s.llmHealth)，重建 pool 不清空、重启从 PG 恢复未过期窗口。

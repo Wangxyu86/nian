@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"antifox/engine/permission"
+	"nian/engine/permission"
 )
 
 // catastrophicBash matches a small set of irreversibly destructive commands

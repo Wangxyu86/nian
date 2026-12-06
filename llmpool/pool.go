@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"antifox/engine/llm"
+	"nian/engine/llm"
 )
 
 // Member is one LLM profile in the chain, already built into a provider (wrapped

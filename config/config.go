@@ -12,6 +12,16 @@ import (
 	"strings"
 )
 
+// EnvCompat 读取 NIAN_<name>；为空时回退到旧前缀 ANTIFOX_<name>，让升级前
+// 已经按旧文档配置过的机器（systemd 单元、run.sh、CI）继续可用。这是过渡期
+// 兼容层，下一个大版本会移除——新部署请一律使用 NIAN_* 前缀。
+func EnvCompat(name string) string {
+	if v := strings.TrimSpace(os.Getenv("NIAN_" + name)); v != "" {
+		return v
+	}
+	return strings.TrimSpace(os.Getenv("ANTIFOX_" + name))
+}
+
 // Database is the PostgreSQL connection config. Either set DSN directly, or set
 // the component fields and a DSN is assembled from them.
 type Database struct {
@@ -72,7 +82,7 @@ func isGoRunDir(dir string) bool {
 }
 
 // Path returns the config file path. Resolution order:
-//  1. env ANTIFOX_CONFIG (explicit override)
+//  1. env NIAN_CONFIG (explicit override; legacy ANTIFOX_CONFIG also honoured)
 //  2. ./config.json in the current working directory (running from the project
 //     dir — robust no matter where `go run` placed the temp/cached binary)
 //  3. config.json next to the executable (a distributed binary keeps it beside)
@@ -80,7 +90,7 @@ func isGoRunDir(dir string) bool {
 // The first existing file wins. If none exist, the CWD path is returned so the
 // "not found" message points at the project dir the user most likely expected.
 func Path() string {
-	if v := strings.TrimSpace(os.Getenv("ANTIFOX_CONFIG")); v != "" {
+	if v := EnvCompat("CONFIG"); v != "" {
 		return v
 	}
 	var candidates []string
@@ -110,14 +120,14 @@ func Load() Config {
 
 // SkillDir returns the skill root directory with precedence:
 //
-//	env ANTIFOX_SKILL_DIR  >  config file (skill_dir)  >  fallback  >  BaseDir()/skills
+//	env NIAN_SKILL_DIR (legacy ANTIFOX_SKILL_DIR)  >  config file (skill_dir)  >  fallback  >  BaseDir()/skills
 //
 // fallback is normally <dataDir>/skills so skills live in the writable, persistent
 // data volume (a deployed binary's own dir is often read-only). The directory is
 // created if it does not exist.
 func SkillDir(fallback string) string {
 	var d string
-	if v := strings.TrimSpace(os.Getenv("ANTIFOX_SKILL_DIR")); v != "" {
+	if v := EnvCompat("SKILL_DIR"); v != "" {
 		d = v
 	} else if v := strings.TrimSpace(Load().SkillDir); v != "" {
 		d = v
@@ -132,15 +142,15 @@ func SkillDir(fallback string) string {
 
 // PostgresDSN resolves the connection string with precedence:
 //
-//	env ANTIFOX_PG_DSN  >  config file (database.dsn, or assembled from fields)
+//	env NIAN_PG_DSN (legacy ANTIFOX_PG_DSN)  >  config file (database.dsn, or assembled from fields)
 //
 // There is NO built-in fallback: when neither source supplies a database config,
 // it returns an error naming the config path it inspected, so startup fails loudly
 // instead of silently connecting to a wrong default. source describes where the
 // DSN came from (for startup logging).
 func PostgresDSN() (dsn, source string, err error) {
-	if v := strings.TrimSpace(os.Getenv("ANTIFOX_PG_DSN")); v != "" {
-		return v, "环境变量 ANTIFOX_PG_DSN", nil
+	if v := EnvCompat("PG_DSN"); v != "" {
+		return v, "环境变量 NIAN_PG_DSN（或兼容的 ANTIFOX_PG_DSN）", nil
 	}
 	db := Load().Database
 	if d := strings.TrimSpace(db.DSN); d != "" {
@@ -149,7 +159,7 @@ func PostgresDSN() (dsn, source string, err error) {
 	if db.Host != "" || db.DBName != "" || db.User != "" {
 		return db.buildDSN(), "配置文件 " + Path() + " (database 字段)", nil
 	}
-	return "", "", fmt.Errorf("未找到数据库配置：环境变量 ANTIFOX_PG_DSN 未设置，且配置文件 %s 未提供 database（dsn 或 host/user/dbname）。请创建该配置文件或设置环境变量后重试", Path())
+	return "", "", fmt.Errorf("未找到数据库配置：环境变量 NIAN_PG_DSN 未设置（兼容旧名 ANTIFOX_PG_DSN），且配置文件 %s 未提供 database（dsn 或 host/user/dbname）。请创建该配置文件或设置环境变量后重试", Path())
 }
 
 func (d Database) buildDSN() string {

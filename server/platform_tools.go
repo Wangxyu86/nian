@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	actool "antifox/engine/tool"
-	"antifox/db"
+	actool "nian/engine/tool"
+	"nian/db"
 )
 
 // 平台操作工具(给内置 Auto agent 用):建/改 skill、自定义工具、MCP。都是 host 工具,

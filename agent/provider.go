@@ -1,5 +1,5 @@
 // Package agent wires real LLM-driven planner and work agents (on top of the
-// agent-core SDK) to the dual SQLite graph. See docs/AntiFox-架构设计.md
+// agent-core SDK) to the dual SQLite graph. See docs/Nian-架构设计.md
 // §4.3 (planner) and §4.4 (work agent).
 //
 // Provider configuration is read from the environment so the system runs with
@@ -16,11 +16,11 @@ import (
 	"strings"
 	"time"
 
-	"antifox/engine/agentcore"
-	"antifox/engine/compaction"
-	"antifox/engine/llm"
-	acperm "antifox/engine/permission"
-	"antifox/engine/transcript"
+	"nian/engine/agentcore"
+	"nian/engine/compaction"
+	"nian/engine/llm"
+	acperm "nian/engine/permission"
+	"nian/engine/transcript"
 )
 
 // Config describes the LLM backend resolved from the environment.
@@ -104,13 +104,13 @@ func compactionConfig(windowTokens int) *compaction.Config {
 
 // FromEnv resolves the LLM provider config:
 //
-//	ANTIFOX_LLM_PROVIDER = anthropic|openai (default: inferred from keys)
-//	ANTIFOX_LLM_MODEL    = model id        (default: per provider)
-//	ANTIFOX_LLM_BASE_URL = endpoint        (optional)
-//	ANTIFOX_LLM_PROXY    = proxy URL        (optional; http/https/socks5)
+//	NIAN_LLM_PROVIDER = anthropic|openai (default: inferred from keys)
+//	NIAN_LLM_MODEL    = model id        (default: per provider)
+//	NIAN_LLM_BASE_URL = endpoint        (optional)
+//	NIAN_LLM_PROXY    = proxy URL        (optional; http/https/socks5)
 //	ANTHROPIC_API_KEY / OPENAI_API_KEY         = credentials
 func FromEnv() (Config, bool) {
-	prov := os.Getenv("ANTIFOX_LLM_PROVIDER")
+	prov := os.Getenv("NIAN_LLM_PROVIDER")
 	anthKey := os.Getenv("ANTHROPIC_API_KEY")
 	oaiKey := os.Getenv("OPENAI_API_KEY")
 
@@ -126,9 +126,9 @@ func FromEnv() (Config, bool) {
 	}
 
 	c := Config{
-		BaseURL: os.Getenv("ANTIFOX_LLM_BASE_URL"),
-		Model:   os.Getenv("ANTIFOX_LLM_MODEL"),
-		Proxy:   strings.TrimSpace(os.Getenv("ANTIFOX_LLM_PROXY")),
+		BaseURL: os.Getenv("NIAN_LLM_BASE_URL"),
+		Model:   os.Getenv("NIAN_LLM_MODEL"),
+		Proxy:   strings.TrimSpace(os.Getenv("NIAN_LLM_PROXY")),
 	}
 	switch prov {
 	case "openai":

@@ -1,4 +1,4 @@
--- AntiFox PostgreSQL schema (单一数据源)
+-- Nian PostgreSQL schema (单一数据源)
 -- 幂等：可重复执行（IF NOT EXISTS / OR REPLACE / DROP TRIGGER IF EXISTS）。
 
 -- =====================================================================
@@ -25,9 +25,9 @@ DROP TRIGGER IF EXISTS trg_companies_upd ON companies;
 CREATE TRIGGER trg_companies_upd BEFORE UPDATE ON companies
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
--- antifox_is_inet 判断文本是否为合法 inet，异常捕获而非 PG16+ 的 pg_input_is_valid（跨版本）。
+-- nian_is_inet 判断文本是否为合法 inet，异常捕获而非 PG16+ 的 pg_input_is_valid（跨版本）。
 -- 资产归属对 assets.ip 做 ::inet 转换前用它过滤脏值（ip 列可能混入域名等非 IP 文本）。
-CREATE OR REPLACE FUNCTION antifox_is_inet(txt text) RETURNS boolean AS $$
+CREATE OR REPLACE FUNCTION nian_is_inet(txt text) RETURNS boolean AS $$
 BEGIN
     IF txt IS NULL THEN RETURN false; END IF;
     PERFORM txt::inet;
@@ -36,6 +36,12 @@ EXCEPTION WHEN others THEN
     RETURN false;
 END;
 $$ LANGUAGE plpgsql IMMUTABLE;
+
+-- 兼容旧部署：改名前的数据库里只有旧名函数，升级时单独执行本段即可补齐新名。
+-- 新库里两个名字并存，互不影响。
+CREATE OR REPLACE FUNCTION Nian_is_inet(txt text) RETURNS boolean AS $$
+    SELECT nian_is_inet(txt);
+$$ LANGUAGE sql IMMUTABLE;
 
 CREATE TABLE IF NOT EXISTS assets (
     id              BIGSERIAL PRIMARY KEY,
@@ -730,7 +736,7 @@ CREATE TABLE IF NOT EXISTS server_logs (
 CREATE INDEX IF NOT EXISTS idx_server_logs_id ON server_logs(id DESC);
 
 -- =====================================================================
--- N. 多用户 RBAC（AntiFox 平台权限：用户 / 角色 / 权限 / 授权）
+-- N. 多用户 RBAC（Nian 平台权限：用户 / 角色 / 权限 / 授权）
 -- =====================================================================
 CREATE TABLE IF NOT EXISTS rbac_users (
     id            TEXT PRIMARY KEY,

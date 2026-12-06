@@ -15,8 +15,8 @@ import (
 	"strings"
 	"time"
 
-	"antifox/db"
-	"antifox/report"
+	"nian/db"
+	"nian/report"
 )
 
 type reportJob struct {

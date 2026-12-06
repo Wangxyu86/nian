@@ -13,9 +13,9 @@ import (
 	"strings"
 	"time"
 
-	"antifox/db"
-	"antifox/report"
-	"antifox/traffic"
+	"nian/db"
+	"nian/report"
+	"nian/traffic"
 )
 
 // enrichmentDTO is the wire shape (report.Enrichment fields + status/source/severity).

