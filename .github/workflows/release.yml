@@ -75,6 +75,7 @@ jobs:
           else
             cp nian "$NAME"/
             cp start.sh "$NAME"/                                  # 守护启动脚本（页面「一键更新」所需）
+            cp install.sh "$NAME"/                                # 一键安装脚本（Docker / 本地编译两种模式）
             mkdir -p "$NAME/deploy" && cp deploy/nian.service "$NAME/deploy"/  # systemd 模板
           fi
           zip -r "$NAME.zip" "$NAME"
