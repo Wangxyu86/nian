@@ -24,7 +24,7 @@ import (
 // selfupdate.ExitRestart and a supervisor (start.sh / systemd RestartForceExitStatus=75
 // / the Docker entrypoint loop) relaunches it.
 
-// BuildVersion is the backend version, injected from cmd/Nian via -ldflags. "dev"
+// BuildVersion is the backend version, injected from cmd/nian via -ldflags. "dev"
 // for local builds, which disables one-click update (CompareVersions is "not comparable").
 var BuildVersion = "dev"
 

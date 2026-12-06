@@ -15,7 +15,7 @@ export const LANGS = [
 export type LangCode = (typeof LANGS)[number]["code"];
 
 export const DEFAULT_LANG: LangCode = "zh-CN";
-export const LANG_STORAGE_KEY = "Nian-lang";
+export const LANG_STORAGE_KEY = "nian-lang";
 
 export function isLangCode(v: string | null | undefined): v is LangCode {
   return !!v && LANGS.some((l) => l.code === v);

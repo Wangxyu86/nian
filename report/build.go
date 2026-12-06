@@ -17,17 +17,17 @@ import (
 	"nian/db"
 )
 
-// reNianDataPath / reVarFolders match PLATFORM-INTERNAL scratch paths only — the
-// dataDir family (…/Nian…data/…, e.g. verify/full_poc.py) and macOS temp — so client
+// renianDataPath / reVarFolders match PLATFORM-INTERNAL scratch paths only — the
+// dataDir family (…/nian…data/…, e.g. verify/full_poc.py) and macOS temp — so client
 // reports don't leak them. Target-server paths in findings (LFI /etc/passwd 等) are NOT
-// touched (they're legitimate vuln content, no Nian-data marker / not /var/folders).
+// touched (they're legitimate vuln content, no nian-data marker / not /var/folders).
 var (
-	reNianDataPath = regexp.MustCompile(`(?i)/[^\s，、；;）")']*(?:antifox|nian)[^\s，、；;）")']*data[^\s，、；;）")']*`)
+	renianDataPath = regexp.MustCompile(`(?i)/[^\s，、；;）")']*(?:antifox|nian)[^\s，、；;）")']*data[^\s，、；;）")']*`)
 	reVarFolders     = regexp.MustCompile(`(?:/private)?/var/folders/[^\s，、；;）")']+`)
 )
 
 // redactInternalPaths collapses the platform's own absolute scratch paths to a bare
-// filename so a client deliverable never shows "证据脚本：/…/Nian-data/verify/x.py".
+// filename so a client deliverable never shows "证据脚本：/…/nian-data/verify/x.py".
 func redactInternalPaths(s, dataDir string) string {
 	strip := func(m string) string { return filepath.Base(m) }
 	if d := strings.TrimSpace(dataDir); d != "" {
@@ -35,7 +35,7 @@ func redactInternalPaths(s, dataDir string) string {
 			s = regexp.MustCompile(regexp.QuoteMeta(abs)+`/[^\s，、；;）")']+`).ReplaceAllStringFunc(s, strip)
 		}
 	}
-	s = reNianDataPath.ReplaceAllStringFunc(s, strip)
+	s = renianDataPath.ReplaceAllStringFunc(s, strip)
 	s = reVarFolders.ReplaceAllStringFunc(s, strip)
 	return s
 }

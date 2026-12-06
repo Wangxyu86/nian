@@ -6,7 +6,7 @@
 // RoE 授权范围（Rules of Engagement）在本包被重新加回内核：上游把
 // authorization-scope 强制移除后，目标选择完全靠提示词自律，实测会漂移到靶标
 // 之外的资产。这里在**每一次工具调用前**做目标提取与范围判定，命中范围外即拒绝
-// 执行并落审计——判定逻辑在 Nian/scope 包，本包只负责接入与留痕。
+// 执行并落审计——判定逻辑在 nian/scope 包，本包只负责接入与留痕。
 package guard
 
 import (

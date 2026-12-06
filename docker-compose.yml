@@ -2,25 +2,25 @@ services:
   postgres:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-Nian}
+      POSTGRES_USER: ${POSTGRES_USER:-nian}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?请在 .env 设置 POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB:-Nian}
+      POSTGRES_DB: ${POSTGRES_DB:-nian}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-Nian} -d ${POSTGRES_DB:-Nian}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nian} -d ${POSTGRES_DB:-nian}"]
       interval: 5s
       timeout: 3s
       retries: 10
     restart: unless-stopped
 
-  Nian:
+  nian:
     image: ghcr.io/wangxyu86/nian:${NIAN_TAG:-latest}
     depends_on:
       postgres:
         condition: service_healthy
     environment:
-      NIAN_PG_DSN: postgres://${POSTGRES_USER:-Nian}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-Nian}?sslmode=disable
+      NIAN_PG_DSN: postgres://${POSTGRES_USER:-nian}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-nian}?sslmode=disable
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       NIAN_LLM_PROVIDER: ${NIAN_LLM_PROVIDER:-}

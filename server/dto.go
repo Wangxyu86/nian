@@ -10,7 +10,7 @@ import (
 )
 
 // DTO/serialization layer: each handler emits EXACTLY the frontend's spec shapes
-// (Nian/web/src/lib/types.ts). These reshape db package structs so the
+// (nian/web/src/lib/types.ts). These reshape db package structs so the
 // internal DB model never leaks over the API. The db structs and the frontend are
 // the canonical contracts; this file maps one onto the other.
 

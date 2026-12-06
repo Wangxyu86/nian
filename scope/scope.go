@@ -1,6 +1,6 @@
 // Package scope 实现攻击授权范围（RoE，Rules of Engagement）的判定层。
 //
-// 背景：Nian/artex 上游把内核级的 RoE 授权范围强制移除后，目标是否可攻击
+// 背景：nian/artex 上游把内核级的 RoE 授权范围强制移除后，目标是否可攻击
 // 完全依赖模型在一个 48KB 的提示词里自我约束。实测后果是任务会漂移到靶标之外
 // 的资产（例如靶标是某教育局站点，最后打到了同网段/同主体的无关站点并提交成果），
 // 这类成果在演习评分中不计分，甚至触发违规减分。
@@ -407,7 +407,7 @@ func NormalizeDomain(s string) string {
 	if s == "" || net.ParseIP(s) != nil {
 		return ""
 	}
-	// 只接受 ICANN 认可的公共后缀。否则 `Nian.git`、`build.out` 这类文件名会被
+	// 只接受 ICANN 认可的公共后缀。否则 `nian.git`、`build.out` 这类文件名会被
 	// PSL 的「未知后缀按 eTLD 处理」规则误判成可注册域名。
 	if _, icann := publicsuffix.PublicSuffix(s); !icann {
 		return ""

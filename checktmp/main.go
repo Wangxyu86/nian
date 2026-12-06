@@ -9,7 +9,7 @@ import (
 )
 
 func main() {
-	reg, err := skill.LoadDir(`E:\DeepSeek工作区\Nian-src\skills`)
+	reg, err := skill.LoadDir(`E:\DeepSeek工作区\nian-src\skills`)
 	if err != nil {
 		fmt.Println("LoadDir err:", err)
 		return

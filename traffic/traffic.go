@@ -397,7 +397,7 @@ func (s *sink) Requestheaders(f *mproxy.Flow) {
 		Header: http.Header{
 			"Content-Type":    []string{"text/plain; charset=utf-8"},
 			"Content-Length":  []string{strconv.Itoa(len(body))},
-			"X-Nian-Scope": []string{"denied"},
+			"X-nian-Scope": []string{"denied"},
 		},
 		Body: []byte(body),
 	}

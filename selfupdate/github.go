@@ -16,7 +16,7 @@ func latestURL(repo string) string {
 	return "https://api.github.com/repos/" + repo + "/releases/latest"
 }
 
-const userAgent = "Nian-selfupdate"
+const userAgent = "nian-selfupdate"
 
 // allowedHosts bounds every host the upgrade path may reach. With checkURL below, any
 // redirect off this list fails — a first gate against DNS/MITM swapping the binary; the

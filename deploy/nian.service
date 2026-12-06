@@ -1,10 +1,10 @@
-# Nian systemd unit (reference template).
+# nian systemd unit (reference template).
 #
 # Install:
 #   sudo cp deploy/nian.service /etc/systemd/system/nian.service
 #   # edit User / paths / NIAN_PG_DSN below to match your host
 #   sudo systemctl daemon-reload
-#   sudo systemctl enable --now Nian
+#   sudo systemctl enable --now nian
 #
 # One-click update: the server exits 75 ("restart me") after staging a new binary;
 # RestartForceExitStatus=75 makes systemd relaunch it, and the next boot performs the
@@ -13,21 +13,21 @@
 # Data (PostgreSQL + the data dir) is separate from the binary, so updates never touch it.
 
 [Unit]
-Description=Nian — AI autonomous penetration testing platform
+Description=nian — AI autonomous penetration testing platform
 After=network-online.target postgresql.service
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=Nian
-Group=Nian
+User=nian
+Group=nian
 
 # The binary lives in a WRITABLE dir so one-click update can swap it in place
 # (it writes nian.new / nian.old alongside the running binary).
-WorkingDirectory=/opt/Nian
-ExecStart=/opt/Nian/Nian -addr :8787 -data /opt/Nian/data
+WorkingDirectory=/opt/nian
+ExecStart=/opt/nian/nian -addr :8787 -data /opt/nian/data
 
-Environment=NIAN_PG_DSN=postgres://Nian:Nian@127.0.0.1:5432/Nian?sslmode=disable
+Environment=NIAN_PG_DSN=postgres://nian:nian@127.0.0.1:5432/nian?sslmode=disable
 # Optional: route GitHub update requests through an egress proxy if GitHub is blocked.
 # Environment=NIAN_UPDATE_PROXY=http://127.0.0.1:7890
 
@@ -40,7 +40,7 @@ RestartSec=2
 # Give in-flight tasks a moment to wind down on stop/restart.
 TimeoutStopSec=15
 # Let the process write its own binary + sibling files during an update.
-ReadWritePaths=/opt/Nian
+ReadWritePaths=/opt/nian
 
 [Install]
 WantedBy=multi-user.target

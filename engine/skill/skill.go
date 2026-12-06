@@ -212,7 +212,7 @@ var skillGroups = []string{
 // skillGroup 按名字里的关键词把技能归到某个用途分组。
 //
 // 用关键词而不是硬编码清单：新增技能只要名字符合惯例就能自动归位，
-// 上游（Nian 自带）与本仓库另外导入的技能都能覆盖到。
+// 上游（nian 自带）与本仓库另外导入的技能都能覆盖到。
 func skillGroup(name string) string {
 	n := strings.ToLower(name)
 	has := func(subs ...string) bool {

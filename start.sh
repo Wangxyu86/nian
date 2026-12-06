@@ -1,27 +1,27 @@
 #!/bin/sh
-# Nian supervisor launcher (Linux / macOS / Docker ENTRYPOINT).
+# nian supervisor launcher (Linux / macOS / Docker ENTRYPOINT).
 #
 # Usage:
 #   ./start.sh                            foreground (Ctrl-C to stop)
-#   nohup ./start.sh >Nian.log 2>&1 &  background
-#   ./start.sh -addr :9000                extra args are passed through to Nian
+#   nohup ./start.sh >nian.log 2>&1 &  background
+#   ./start.sh -addr :9000                extra args are passed through to nian
 #
-# It does one thing: run Nian, and on exit decide whether to relaunch by exit code.
+# It does one thing: run nian, and on exit decide whether to relaunch by exit code.
 #
 #   0      clean user stop          → leave the loop
 #   75     restart requested        → relaunch now (one-click update / rollback)
 #   other  crash                    → relaunch after backoff (1→2→4…→60s)
 #
 # Download / SHA256 verify / binary swap are intentionally NOT done here — that logic
-# lives in Go (the selfupdate package) and runs when Nian starts, so there is a
+# lives in Go (the selfupdate package) and runs when nian starts, so there is a
 # single tested path for the one step that must never go wrong: putting a runnable
 # binary in place. A broken binary here would just be relaunched forever.
 set -u
 
 cd "$(dirname "$0")" || exit 1
 
-BIN=./Nian
-[ -x "$BIN" ] || { echo "[Nian] executable not found: $BIN" >&2; exit 1; }
+BIN=./nian
+[ -x "$BIN" ] || { echo "[nian] executable not found: $BIN" >&2; exit 1; }
 
 RESTART_CODE=75
 MAX_DELAY=60
@@ -29,8 +29,8 @@ MAX_DELAY=60
 child=0
 stopping=0
 
-# Forward stop signals to Nian. Required under Docker: `docker stop` sends SIGTERM to
-# PID 1 (this script), not the child — without forwarding, Nian never shuts down
+# Forward stop signals to nian. Required under Docker: `docker stop` sends SIGTERM to
+# PID 1 (this script), not the child — without forwarding, nian never shuts down
 # gracefully and is SIGKILLed after the grace period, cutting running tasks off mid-flight.
 forward() {
 	stopping=1
@@ -54,21 +54,21 @@ while :; do
 	child=0
 
 	if [ "$stopping" -eq 1 ]; then
-		echo "[Nian] stopped"
+		echo "[nian] stopped"
 		exit 0
 	fi
 
 	case "$code" in
 		0)
-			echo "[Nian] exited cleanly"
+			echo "[nian] exited cleanly"
 			exit 0
 			;;
 		"$RESTART_CODE")
-			echo "[Nian] restart requested (applying new version)…"
+			echo "[nian] restart requested (applying new version)…"
 			delay=1
 			;;
 		*)
-			echo "[Nian] crashed (code=$code), restarting in ${delay}s" >&2
+			echo "[nian] crashed (code=$code), restarting in ${delay}s" >&2
 			sleep "$delay"
 			delay=$((delay * 2))
 			[ "$delay" -gt "$MAX_DELAY" ] && delay=$MAX_DELAY

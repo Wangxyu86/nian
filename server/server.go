@@ -28,7 +28,7 @@ import (
 	"nian/traffic"
 )
 
-// Server exposes the Nian backend over a JSON HTTP API for the shadcn/ui
+// Server exposes the nian backend over a JSON HTTP API for the shadcn/ui
 // frontend.
 type Server struct {
 	m      *Manager

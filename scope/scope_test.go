@@ -164,7 +164,7 @@ func TestTargetsIgnoresNoise(t *testing.T) {
 	// agent 装依赖、拉代码、调 LLM 全部会被当成越界。
 	infra := []string{
 		"curl -s https://pypi.org/simple/requests/",
-		"git clone https://github.com/Nian-AI/Nian.git",
+		"git clone https://github.com/nian-AI/nian.git",
 	}
 	ck := New([]Rule{{Kind: KindDomain, Domain: "example.com"}})
 	for _, n := range infra {
@@ -346,7 +346,7 @@ func TestControlPlaneDenied(t *testing.T) {
 
 	denied := []Target{
 		{Kind: KindIP, Value: "127.0.0.1", Raw: "127.0.0.1:5432"},
-		{Kind: KindIP, Value: "127.0.0.1", Raw: "psql postgres://127.0.0.1:5432/Nian"},
+		{Kind: KindIP, Value: "127.0.0.1", Raw: "psql postgres://127.0.0.1:5432/nian"},
 		{Kind: KindIP, Value: "127.0.0.1", Raw: "nmap -p 5432 127.0.0.1"},
 		{Kind: KindIP, Value: "127.0.0.1", Raw: "curl http://127.0.0.1:8787/api/health"},
 	}

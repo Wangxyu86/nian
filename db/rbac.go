@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// 多用户 RBAC 数据层（Nian 平台权限，基于 PostgreSQL + 模块化设计）。
+// 多用户 RBAC 数据层（nian 平台权限，基于 PostgreSQL + 模块化设计）。
 
 const (
 	RBACRoleAdmin    = "admin"
@@ -22,7 +22,7 @@ const (
 	RBACScopeOwn      = "own"
 )
 
-// RBACPermissions —— 平台权限目录（module:action），按 Nian 实际模块定义。
+// RBACPermissions —— 平台权限目录（module:action），按 nian 实际模块定义。
 var RBACPermissions = map[string]string{
 	"auth:self":       "管理自己的会话和密码",
 	"dashboard:read":  "查看仪表盘总览",

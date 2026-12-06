@@ -1,4 +1,4 @@
-// Package selfupdate gives Nian a one-click, in-place upgrade: it pulls the
+// Package selfupdate gives nian a one-click, in-place upgrade: it pulls the
 // latest release binary from GitHub, verifies it (SHA256 + smoke test), stages it,
 // and atomically swaps it in on the next start — with automatic rollback if the new
 // binary won't boot. User data is never touched (it lives in PostgreSQL + the data
@@ -111,8 +111,8 @@ func binaryName() string {
 }
 
 // AssetName is the release asset for a platform, matching the release pipeline exactly
-// (.github/workflows/release.yml names zips Nian-<tag>-<os>-<arch>.zip, where tag is
-// the full git tag INCLUDING the leading v, e.g. Nian-v2.0.2-linux-amd64.zip).
+// (.github/workflows/release.yml names zips nian-<tag>-<os>-<arch>.zip, where tag is
+// the full git tag INCLUDING the leading v, e.g. nian-v2.0.2-linux-amd64.zip).
 func AssetName(tag, goos, goarch string) string {
 	return fmt.Sprintf("nian-%s-%s-%s.zip", tag, goos, goarch)
 }
@@ -122,7 +122,7 @@ func AssetName(tag, goos, goarch string) string {
 // files and break the swap).
 type Paths struct {
 	Dir     string // directory holding the executable
-	Current string // the running binary            Nian      / nian.exe
+	Current string // the running binary            nian      / nian.exe
 	New     string // staged new version            nian.new  / nian.new.exe
 	Sum     string // staged version's sha256 hex   nian.new.sha256 / …
 	Old     string // pre-swap backup               nian.old  / nian.old.exe

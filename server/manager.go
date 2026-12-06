@@ -201,7 +201,7 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	// Reconcile the seeded browser MCP with the persisted capture state, so a
 	// restart with capture already on keeps Playwright routed through the proxy.
 	m.syncBrowserMCPProxy()
-	// Make the seeded filesystem MCP portable: migrate the broken /tmp/Nian-fs
+	// Make the seeded filesystem MCP portable: migrate the broken /tmp/nian-fs
 	// default to a persistent <dataDir>/fs-sandbox and ensure the dir exists.
 	m.ensureFilesystemMCPSandbox()
 	return m, nil
@@ -375,7 +375,7 @@ func (m *Manager) syncBrowserMCPProxy() {
 const filesystemMCPName = "filesystem"
 
 // ensureFilesystemMCPSandbox makes the seeded filesystem MCP portable across
-// deploys. The seed default path (/tmp/Nian-fs) is ephemeral and usually absent,
+// deploys. The seed default path (/tmp/nian-fs) is ephemeral and usually absent,
 // so @modelcontextprotocol/server-filesystem exits at once with "connection
 // closed". This migrates that exact broken default to a persistent
 // <dataDir>/fs-sandbox, and MkdirAll's whatever path is configured so it always
@@ -403,12 +403,12 @@ func (m *Manager) ensureFilesystemMCPSandbox() {
 	}
 	dir := args[len(args)-1] // server-filesystem takes the sandbox root as its last arg
 	want := filepath.Join(m.dir, "fs-sandbox")
-	// Migrate the broken seed default (/tmp/Nian-fs) AND any stale foreign
+	// Migrate the broken seed default (/tmp/nian-fs) AND any stale foreign
 	// fs-sandbox path baked into a restored DB from another host (e.g. a dev
 	// machine's /tmp/<data>/fs-sandbox landing on this VPS via pg_restore) to
 	// THIS host's <dataDir>/fs-sandbox. A genuinely custom path (base != fs-sandbox)
 	// is left untouched.
-	if dir != want && (dir == "/tmp/Nian-fs" || filepath.Base(dir) == "fs-sandbox") {
+	if dir != want && (dir == "/tmp/nian-fs" || filepath.Base(dir) == "fs-sandbox") {
 		dir = want
 		args[len(args)-1] = dir
 		srv.Args = encodeJSON(args)
