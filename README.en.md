@@ -94,13 +94,17 @@ See [`CHANGELOG.md`](CHANGELOG.md) for the release history and [`Nian-二开说�
 
 ## Screenshots
 
-| Dashboard | Tasks |
+| Dashboard (5-section nav · notification center · semantic stat cards) | Tasks |
 | :---: | :---: |
 | ![dashboard](screenshots/dashboard-en.png) | ![tasks](screenshots/tasks-en.png) |
 
 | Findings (step by step) | Traffic (real packets) |
 | :---: | :---: |
-| ![findings](screenshots/findings-en.png) | ![traffic](screenshots/traffic-packet.png) |
+| ![findings](screenshots/findings-en.png) | ![traffic](screenshots/traffic.png) |
+
+| Usage & cost (by window / by LLM profile) | Login |
+| :---: | :---: |
+| ![usage](screenshots/usage.png) | ![login](screenshots/login-en.png) |
 
 ## Architecture
 

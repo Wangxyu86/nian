@@ -94,9 +94,17 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedui -trimpath -o nian .
 
 ## 画面
 
-| ダッシュボード | タスク |
+| ダッシュボード（5 区分ナビ・通知センター・意味付き統計カード） | タスク |
 | :---: | :---: |
 | ![dashboard](screenshots/dashboard.png) | ![tasks](screenshots/tasks.png) |
+
+| 検出（攻撃チェーン順） | トラフィック（実パケット） |
+| :---: | :---: |
+| ![findings](screenshots/findings.png) | ![traffic](screenshots/traffic.png) |
+
+| 使用量とコスト（期間別・LLM 設定別） | ログイン |
+| :---: | :---: |
+| ![usage](screenshots/usage.png) | ![login](screenshots/login.png) |
 
 ## アーキテクチャ
 

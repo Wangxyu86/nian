@@ -95,13 +95,17 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedui -trimpath -o nian .
 
 ## 界面
 
-| 仪表盘 | 任务 |
+| 仪表盘（五组导航 · 通知中心 · 语义化统计卡） | 任务 |
 | :---: | :---: |
 | ![仪表盘](screenshots/dashboard.png) | ![任务](screenshots/tasks.png) |
 
 | 发现（按利用链分步） | 流量（真实报文） |
 | :---: | :---: |
-| ![发现](screenshots/finding-steps.png) | ![流量](screenshots/traffic-packet.png) |
+| ![发现](screenshots/findings.png) | ![流量](screenshots/traffic.png) |
+
+| 用量与成本（按时间窗 / 按 LLM 配置） | 登录 |
+| :---: | :---: |
+| ![用量与成本](screenshots/usage.png) | ![登录](screenshots/login.png) |
 
 ## 技术架构
 
