@@ -83,6 +83,37 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       scope: "all",
     };
 
+  // ── update：让设置页的「版本与更新」卡片在 demo 下也有内容可看 ──
+  if (path === "/update/check")
+    return {
+      current: "dev",
+      mode: "binary",
+      os: "linux",
+      arch: "amd64",
+      repo: "Wangxyu86/nian",
+      repo_default: "Wangxyu86/nian",
+      repo_custom: false,
+      auto_check: true,
+      check_interval_h: 6,
+      token_set: false,
+      token_hint: "",
+      token_env: false,
+      last_check_at: new Date().toISOString(),
+      has_update: false,
+      comparable: false,
+      reason: "current version is a dev build; one-click update is disabled",
+    };
+  if (path === "/update/config")
+    return {
+      repo: "Wangxyu86/nian",
+      repo_default: "Wangxyu86/nian",
+      repo_custom: false,
+      auto_check: true,
+      check_interval_h: 6,
+      token_set: Boolean(b.token),
+      token_hint: "",
+    };
+
   // ── tasks ──
   if (path === "/tasks" && m === "GET") return { tasks: D.tasks, active: D.ACTIVE_TASK };
   if (path === "/tasks" && m === "POST")

@@ -38,7 +38,16 @@
     "hoursUnit": "hours",
     "lastCheck": "Last checked: {{t}}",
     "neverChecked": "Not checked yet",
-    "intervalSaved": "Check interval changed to {{h}} hours"
+    "intervalSaved": "Check interval changed to {{h}} hours",
+    "tokenLabel": "Repository token",
+    "tokenHint": "For a private repository GitHub answers anonymous API calls with 404, which this page renders as \"no published release\". Add a read-only token and both the check and the download work: a fine-grained PAT needs only Contents: Read on that repository. The token lives in the server database; only its last 4 characters are shown here.",
+    "tokenPlaceholder": "github_pat_… or ghp_…",
+    "tokenSave": "Save token",
+    "tokenClear": "Clear",
+    "tokenSet": "configured",
+    "tokenSaved": "Token saved, re-checking with it now",
+    "tokenCleared": "Token cleared, falling back to anonymous access",
+    "tokenEnvHint": "The token comes from the NIAN_UPDATE_TOKEN environment variable and cannot be edited here."
   },
   "lang": {
     "switch": "Language"

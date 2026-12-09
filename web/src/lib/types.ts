@@ -465,6 +465,9 @@ export interface UpdateCheck {
   repo_custom?: boolean; // 是否已改为自定义更新地址
   auto_check?: boolean; // 是否开启定时自动检查
   check_interval_h?: number; // 自动检查间隔（小时）
+  token_set?: boolean; // 是否已配置 GitHub 只读令牌（私有仓库访问用）
+  token_hint?: string; // 令牌指纹（末 4 位），仅用于确认配的是哪一把
+  token_env?: boolean; // 令牌由环境变量 NIAN_UPDATE_TOKEN 提供，界面不可覆盖
   last_check_at?: string; // 上次检查时间（RFC3339）
   boot_notice?: string; // 上次升级结果（回滚/校验失败等）
   rolled_back?: boolean;

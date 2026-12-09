@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"nian/config"
 	"nian/selfupdate"
 )
 
@@ -63,11 +64,12 @@ func bootUpdateState() selfupdate.State {
 // The top-bar "update available" hint checks on every full page load, but the
 // unauthenticated GitHub API is 60/hour/IP — so cache it. An explicit "check" forces a refresh.
 type releaseCache struct {
-	mu   sync.Mutex
-	rel  *selfupdate.Release
-	err  error
-	at   time.Time
-	repo string // 缓存对应的发布源；更新地址一改就必须重查，否则会拿旧仓库的结果
+	mu    sync.Mutex
+	rel   *selfupdate.Release
+	err   error
+	at    time.Time
+	repo  string // 缓存对应的发布源；更新地址一改就必须重查，否则会拿旧仓库的结果
+	token string // 缓存对应的令牌；换了令牌（或从无到有）同样必须重查
 }
 
 const (
@@ -78,10 +80,10 @@ const (
 
 var relCache = &releaseCache{}
 
-// invalidate 丢弃缓存（更新地址变更后调用）。
+// invalidate 丢弃缓存（更新地址或令牌变更后调用）。
 func (c *releaseCache) invalidate() {
 	c.mu.Lock()
-	c.rel, c.err, c.at, c.repo = nil, nil, time.Time{}, ""
+	c.rel, c.err, c.at, c.repo, c.token = nil, nil, time.Time{}, "", ""
 	c.mu.Unlock()
 }
 
@@ -92,11 +94,11 @@ func (c *releaseCache) lastAt() time.Time {
 	return c.at
 }
 
-func (c *releaseCache) get(ctx context.Context, client *http.Client, repo string, force bool) (*selfupdate.Release, error) {
+func (c *releaseCache) get(ctx context.Context, client *http.Client, repo string, token string, force bool) (*selfupdate.Release, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if repo != c.repo {
-		force = true // 发布源变了，旧结果不能复用
+	if repo != c.repo || token != c.token {
+		force = true // 发布源或令牌变了，旧结果不能复用
 	}
 	if !force {
 		ttl := releaseTTL
@@ -109,12 +111,12 @@ func (c *releaseCache) get(ctx context.Context, client *http.Client, repo string
 	}
 	ctx, cancel := context.WithTimeout(ctx, releaseTimeout)
 	defer cancel()
-	rel, err := selfupdate.FetchLatest(ctx, client, repo)
+	rel, err := selfupdate.FetchLatestAuth(ctx, client, repo, token)
 	// A cancelled request (user closed the tab) isn't a GitHub problem — don't cache it.
 	if err != nil && ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled) {
 		return c.rel, err
 	}
-	c.rel, c.err, c.at, c.repo = rel, err, time.Now(), repo
+	c.rel, c.err, c.at, c.repo, c.token = rel, err, time.Now(), repo, token
 	return rel, err
 }
 
@@ -211,6 +213,7 @@ const (
 	settingUpdateSource    = "update_source"           // GitHub owner/repo；空 = 内置默认
 	settingUpdateAutoCheck = "update_auto_check"       // 是否定时自动检查
 	settingUpdateIntervalH = "update_check_interval_h" // 自动检查间隔（小时，1..168）
+	settingUpdateToken     = "update_token"            // GitHub 只读令牌；空 = 匿名（仅公开仓库可用）
 )
 
 // updateRepo 返回当前生效的发布源：设置里存的值（已归一），空/非法回退内置默认。
@@ -227,6 +230,36 @@ func (s *Server) updateRepo() string {
 		return selfupdate.DefaultRepo
 	}
 	return r
+}
+
+// updateToken 返回配置的 GitHub 只读令牌（空 = 匿名访问）。
+//
+// 环境变量 NIAN_UPDATE_TOKEN（兼容 ANTIFOX_UPDATE_TOKEN）优先于数据库设置：这样
+// 运维可以在 systemd 里注入而不用把令牌写进数据库，也便于容器化部署轮换。
+func (s *Server) updateToken() string {
+	if v := config.EnvCompat("UPDATE_TOKEN"); v != "" {
+		return v
+	}
+	if s.m.pg == nil {
+		return ""
+	}
+	v, ok, err := s.m.pg.GetSetting(settingUpdateToken)
+	if err != nil || !ok {
+		return ""
+	}
+	return strings.TrimSpace(v)
+}
+
+// updateTokenHint 返回给界面看的令牌指纹：只暴露末 4 位，用于确认"配的是哪一把"。
+func updateTokenHint(tok string) string {
+	tok = strings.TrimSpace(tok)
+	if tok == "" {
+		return ""
+	}
+	if len(tok) <= 4 {
+		return "****"
+	}
+	return "…" + tok[len(tok)-4:]
 }
 
 // updateAutoCheckOn 返回是否开启自动检查（默认开）。
@@ -258,6 +291,7 @@ func (s *Server) updateConfig(w http.ResponseWriter, r *http.Request) {
 		Source        *string `json:"source"`         // owner/repo 或 https://github.com/owner/repo；""=恢复默认
 		AutoCheck     *bool   `json:"auto_check"`     // 定时自动检查
 		IntervalHours *int    `json:"interval_hours"` // 1..168
+		Token         *string `json:"token"`          // GitHub 只读令牌；""=清除（git 私有仓库访问用）
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, 400, err.Error())
@@ -296,15 +330,33 @@ func (s *Server) updateConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.Token != nil {
+		if err := s.m.pg.SetSetting(settingUpdateToken, strings.TrimSpace(*req.Token)); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		relCache.invalidate() // 令牌变了，立刻作废旧结果（否则仍显示上一把令牌的判定）
+	}
 	repo := s.updateRepo()
-	log.Printf("[update] 配置已更新：源=%s 自动检查=%v 间隔=%dh", repo, s.updateAutoCheckOn(), s.updateIntervalH())
+	tok := s.updateToken()
+	log.Printf("[update] 配置已更新：源=%s 自动检查=%v 间隔=%dh 令牌=%s", repo, s.updateAutoCheckOn(), s.updateIntervalH(), boolLabel(tok != ""))
 	writeJSON(w, 200, map[string]any{
 		"repo":             repo,
 		"repo_default":     selfupdate.DefaultRepo,
 		"repo_custom":      repo != selfupdate.DefaultRepo,
 		"auto_check":       s.updateAutoCheckOn(),
 		"check_interval_h": s.updateIntervalH(),
+		"token_set":        tok != "",
+		"token_hint":       updateTokenHint(tok),
 	})
+}
+
+// boolLabel 只用于日志，避免把令牌值打出去。
+func boolLabel(v bool) string {
+	if v {
+		return "已配置"
+	}
+	return "未配置"
 }
 
 // StartUpdateAutoCheck 起一个后台循环：启动后 2 分钟先查一次，之后按设置的小时数周期检查。
@@ -334,9 +386,10 @@ func (s *Server) autoUpdateCheck() {
 	ctx, cancel := context.WithTimeout(s.ctx, releaseTimeout)
 	defer cancel()
 	repo := s.updateRepo()
-	rel, err := relCache.get(ctx, updateClient(), repo, true)
+	tok := s.updateToken()
+	rel, err := relCache.get(ctx, updateClient(), repo, tok, true)
 	if err != nil {
-		log.Printf("[update] 自动检查失败（源=%s）：%v", repo, err)
+		log.Printf("[update] 自动检查失败（源=%s，令牌=%s）：%v", repo, boolLabel(tok != ""), err)
 		return
 	}
 	if cmp, ok := selfupdate.CompareVersions(BuildVersion, rel.TagName); ok && cmp < 0 {
@@ -354,6 +407,7 @@ func (s *Server) updateCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	boot := bootUpdateState()
 	repo := s.updateRepo()
+	tok := s.updateToken()
 	out := map[string]any{
 		"current":          BuildVersion,
 		"mode":             mode,
@@ -365,11 +419,14 @@ func (s *Server) updateCheck(w http.ResponseWriter, r *http.Request) {
 		"repo_custom":      repo != selfupdate.DefaultRepo,
 		"auto_check":       s.updateAutoCheckOn(),
 		"check_interval_h": s.updateIntervalH(),
+		"token_set":        tok != "",
+		"token_hint":       updateTokenHint(tok),
+		"token_env":        config.EnvCompat("UPDATE_TOKEN") != "", // 令牌由环境变量提供时，界面不允许在此覆盖
 		"boot_notice":      boot.Detail,
 		"rolled_back":      boot.RolledBack,
 	}
 	force := r.URL.Query().Get("force") != ""
-	rel, err := relCache.get(r.Context(), updateClient(), repo, force)
+	rel, err := relCache.get(r.Context(), updateClient(), repo, tok, force)
 	if at := relCache.lastAt(); !at.IsZero() {
 		out["last_check_at"] = at.Format(time.RFC3339)
 	}
@@ -408,7 +465,7 @@ func (s *Server) updateApply(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "running in Docker — update by pulling a new image (docker compose pull), not in-place")
 		return
 	}
-	rel, err := relCache.get(r.Context(), updateClient(), s.updateRepo(), false)
+	rel, err := relCache.get(r.Context(), updateClient(), s.updateRepo(), s.updateToken(), false)
 	if err != nil {
 		writeErr(w, 502, err.Error())
 		return
@@ -429,7 +486,8 @@ func (s *Server) updateApply(w http.ResponseWriter, r *http.Request) {
 	go func() {
 		// s.ctx, not the request ctx: the HTTP response returns immediately and would
 		// otherwise cancel the download.
-		err := selfupdate.Stage(s.ctx, updateClient(), rel, BuildVersion, func(ph selfupdate.Phase, pct int, msg string) {
+		// 令牌随 StageAuth 一起转交：私有仓库的 release 资产同样需要认证。
+		err := selfupdate.StageAuth(s.ctx, updateClient(), rel, BuildVersion, s.updateToken(), func(ph selfupdate.Phase, pct int, msg string) {
 			updHub.publish(ph, pct, msg)
 		})
 		updHub.finish(err)

@@ -38,7 +38,16 @@
     "hoursUnit": "小时检查一次",
     "lastCheck": "上次检查：{{t}}",
     "neverChecked": "尚未检查",
-    "intervalSaved": "自动检查间隔已改为 {{h}} 小时"
+    "intervalSaved": "自动检查间隔已改为 {{h}} 小时",
+    "tokenLabel": "仓库访问令牌",
+    "tokenHint": "仓库为私有时，GitHub 对匿名请求一律返回 404，界面会显示成「没有发布版」。填一个只读令牌即可正常检查与下载：细粒度 PAT 只需授予该仓库的 Contents: Read。令牌只存在服务端数据库，界面仅显示末 4 位。",
+    "tokenPlaceholder": "github_pat_… 或 ghp_…",
+    "tokenSave": "保存令牌",
+    "tokenClear": "清除",
+    "tokenSet": "已配置",
+    "tokenSaved": "令牌已保存，正在按新令牌重新检查",
+    "tokenCleared": "令牌已清除，后续按匿名访问检查",
+    "tokenEnvHint": "令牌由环境变量 NIAN_UPDATE_TOKEN 提供，此处不可修改。"
   },
   "lang": {
     "switch": "语言"

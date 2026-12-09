@@ -2,7 +2,15 @@
 
 import * as React from "react";
 
-import { AlertTriangleIcon, CheckCircle2Icon, DownloadIcon, Loader2Icon, RefreshCwIcon, RotateCcwIcon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  CheckCircle2Icon,
+  DownloadIcon,
+  KeyRoundIcon,
+  Loader2Icon,
+  RefreshCwIcon,
+  RotateCcwIcon,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -36,6 +44,9 @@ export function UpdateCard() {
   const [autoCheck, setAutoCheck] = React.useState(true);
   const [intervalH, setIntervalH] = React.useState(6);
   const [savingCfg, setSavingCfg] = React.useState(false);
+  // GitHub 只读令牌：私有仓库的 API 匿名访问一律 404，必须带令牌才能检查/下载。
+  const [tokenInput, setTokenInput] = React.useState("");
+  const [savingToken, setSavingToken] = React.useState(false);
 
   const check = React.useCallback(
     async (force: boolean) => {
@@ -107,6 +118,22 @@ export function UpdateCard() {
       toast.success(t("update.intervalSaved", { h }));
     } catch (e) {
       toast.error(t("update.saveFailed", { msg: (e as Error).message }));
+    }
+  }
+
+  // 保存令牌；传空串表示清除。
+  async function saveToken(next: string) {
+    setSavingToken(true);
+    try {
+      const r = await api.updateConfig({ token: next });
+      setInfo((prev) => (prev ? { ...prev, ...r } : prev));
+      setTokenInput("");
+      toast.success(next ? t("update.tokenSaved") : t("update.tokenCleared"));
+      check(true); // 令牌变了立刻重查一次，让人马上看到结果
+    } catch (e) {
+      toast.error(t("update.saveFailed", { msg: (e as Error).message }));
+    } finally {
+      setSavingToken(false);
     }
   }
 
@@ -246,6 +273,52 @@ export function UpdateCard() {
               </div>
               <p className="text-[11px] text-muted-foreground">
                 {t("update.sourceHint", { def: info?.repo_default || "Wangxyu86/nian" })}
+              </p>
+            </div>
+
+            {/* 私有仓库令牌：GitHub 对私有仓库的匿名 API 返回 404，界面上会误显示「没有发布版」 */}
+            <div className="flex flex-col gap-1.5 border-t pt-3">
+              <span className="flex items-center gap-1.5 text-xs font-medium">
+                <KeyRoundIcon className="size-3.5 text-muted-foreground" />
+                {t("update.tokenLabel")}
+                {info?.token_set && (
+                  <Badge variant="secondary" className="px-1.5 py-0 font-mono text-[10px]">
+                    {info.token_hint || t("update.tokenSet")}
+                  </Badge>
+                )}
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  type="password"
+                  autoComplete="off"
+                  className="h-8 min-w-[15rem] flex-1 font-mono text-xs"
+                  value={tokenInput}
+                  onChange={(e) => setTokenInput(e.target.value)}
+                  placeholder={t("update.tokenPlaceholder")}
+                  disabled={busy || restarting || savingToken || info?.token_env}
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => saveToken(tokenInput.trim())}
+                  disabled={busy || restarting || savingToken || info?.token_env || tokenInput.trim() === ""}
+                >
+                  {savingToken && <Loader2Icon className="animate-spin" />}
+                  {t("update.tokenSave")}
+                </Button>
+                {info?.token_set && !info?.token_env && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => saveToken("")}
+                    disabled={busy || restarting || savingToken}
+                  >
+                    {t("update.tokenClear")}
+                  </Button>
+                )}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                {info?.token_env ? t("update.tokenEnvHint") : t("update.tokenHint")}
               </p>
             </div>
 

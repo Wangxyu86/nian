@@ -292,8 +292,8 @@ export const api = {
 
   // ---- 一键更新（GitHub Release → 校验 → 暂存 → 守护脚本重启换装）----
   updateCheck: (force = false) => get<UpdateCheck>(`/update/check${force ? "?force=1" : ""}`),
-  updateConfig: (body: { source?: string; auto_check?: boolean; interval_hours?: number }) =>
-    put<Pick<UpdateCheck, "repo" | "repo_default" | "repo_custom" | "auto_check" | "check_interval_h">>(`/update/config`, body),
+  updateConfig: (body: { source?: string; auto_check?: boolean; interval_hours?: number; token?: string }) =>
+    put<Pick<UpdateCheck, "repo" | "repo_default" | "repo_custom" | "auto_check" | "check_interval_h" | "token_set" | "token_hint">>(`/update/config`, body),
   updateApply: () => post<{ ok: boolean; target: string }>(`/update/apply`, {}),
   updateRollback: () => post<{ ok: boolean }>(`/update/rollback`, {}),
   updateStreamUrl: () => sseUrl("/update/stream"),

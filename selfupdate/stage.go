@@ -42,9 +42,17 @@ type Progress func(ph Phase, pct int, msg string)
 // zip (not a bare binary) so SHA256SUMS can cover it and the archive can carry skills/
 // later. On return the caller shuts down and exits with ExitRestart.
 func Stage(ctx context.Context, c *http.Client, rel *Release, currentVersion string, prog Progress) error {
+	return StageAuth(ctx, c, rel, currentVersion, "", prog)
+}
+
+// StageAuth 同 Stage，但可带 GitHub 只读令牌：私有仓库的 release 资产地址同样需要
+// 认证，否则下载会拿到 404。令牌只出现在指向 github.com 的首个请求上——跨主机重定向
+// 时 net/http 会剥离 Authorization，不会把凭据交给对象存储。
+func StageAuth(ctx context.Context, c *http.Client, rel *Release, currentVersion string, token string, prog Progress) error {
 	if prog == nil {
 		prog = func(Phase, int, string) {}
 	}
+	token = strings.TrimSpace(token)
 	p, err := ResolvePaths()
 	if err != nil {
 		return err
@@ -60,7 +68,7 @@ func Stage(ctx context.Context, c *http.Client, rel *Release, currentVersion str
 	}
 
 	prog(PhaseDownload, 0, "fetching checksum manifest…")
-	sums, err := fetchSums(ctx, c, rel)
+	sums, err := fetchSums(ctx, c, rel, token)
 	if err != nil {
 		return err
 	}
@@ -76,7 +84,7 @@ func Stage(ctx context.Context, c *http.Client, rel *Release, currentVersion str
 	defer func() { _ = os.Remove(zipPath); _ = os.Remove(binPath) }()
 
 	prog(PhaseDownload, 0, fmt.Sprintf("downloading %s (%s)…", name, humanSize(asset.Size)))
-	got, err := download(ctx, c, asset, zipPath, prog)
+	got, err := download(ctx, c, asset, zipPath, prog, token)
 	if err != nil {
 		return err
 	}
@@ -122,12 +130,12 @@ func Stage(ctx context.Context, c *http.Client, rel *Release, currentVersion str
 }
 
 // fetchSums downloads and parses SHA256SUMS → map[filename]hex.
-func fetchSums(ctx context.Context, c *http.Client, rel *Release) (map[string]string, error) {
+func fetchSums(ctx context.Context, c *http.Client, rel *Release, token string) (map[string]string, error) {
 	asset, ok := rel.FindAsset(sumsAsset)
 	if !ok {
 		return nil, fmt.Errorf("release has no %s; refusing to upgrade without integrity check", sumsAsset)
 	}
-	body, err := httpGet(ctx, c, asset.URL)
+	body, err := httpGet(ctx, c, asset.URL, token)
 	if err != nil {
 		return nil, fmt.Errorf("download %s: %w", sumsAsset, err)
 	}
@@ -175,8 +183,8 @@ func isHexSHA256(s string) bool {
 }
 
 // download writes the asset to dst while computing its SHA256 and reporting progress.
-func download(ctx context.Context, c *http.Client, a Asset, dst string, prog Progress) (string, error) {
-	body, err := httpGet(ctx, c, a.URL)
+func download(ctx context.Context, c *http.Client, a Asset, dst string, prog Progress, token string) (string, error) {
+	body, err := httpGet(ctx, c, a.URL, token)
 	if err != nil {
 		return "", fmt.Errorf("download %s: %w", a.Name, err)
 	}
@@ -203,7 +211,7 @@ func download(ctx context.Context, c *http.Client, a Asset, dst string, prog Pro
 }
 
 // httpGet issues an allowlist-bound GET and returns the response body.
-func httpGet(ctx context.Context, c *http.Client, rawURL string) (io.ReadCloser, error) {
+func httpGet(ctx context.Context, c *http.Client, rawURL string, token string) (io.ReadCloser, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
@@ -212,12 +220,24 @@ func httpGet(ctx context.Context, c *http.Client, rawURL string) (io.ReadCloser,
 		return nil, err
 	}
 	req.Header.Set("User-Agent", userAgent)
+	if t := strings.TrimSpace(token); t != "" {
+		req.Header.Set("Authorization", "Bearer "+t)
+	}
 	resp, err := c.Do(req)
 	if err != nil {
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
+		// 私有仓库的资产地址匿名访问会 404（GitHub 不区分「没有」与「没权限」），
+		// 这里把补救动作直接写进错误里，免得又变成一句无信息量的 HTTP 404。
+		switch resp.StatusCode {
+		case http.StatusNotFound, http.StatusUnauthorized, http.StatusForbidden:
+			if strings.TrimSpace(token) == "" {
+				return nil, fmt.Errorf("HTTP %d (private release assets need a read-only GitHub token under System Settings → Version & updates)", resp.StatusCode)
+			}
+			return nil, fmt.Errorf("HTTP %d (the configured token cannot read this asset — check its repository read scope)", resp.StatusCode)
+		}
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	return resp.Body, nil

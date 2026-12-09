@@ -38,7 +38,16 @@
     "hoursUnit": "小時檢查一次",
     "lastCheck": "上次檢查：{{t}}",
     "neverChecked": "尚未檢查",
-    "intervalSaved": "自動檢查間隔已改為 {{h}} 小時"
+    "intervalSaved": "自動檢查間隔已改為 {{h}} 小時",
+    "tokenLabel": "倉庫存取權杖",
+    "tokenHint": "倉庫為私有時，GitHub 對匿名請求一律回傳 404，介面會顯示成「沒有發佈版」。填一個唯讀權杖即可正常檢查與下載：細粒度 PAT 只需授予該倉庫的 Contents: Read。權杖只存在伺服端資料庫，介面僅顯示末 4 位。",
+    "tokenPlaceholder": "github_pat_… 或 ghp_…",
+    "tokenSave": "儲存權杖",
+    "tokenClear": "清除",
+    "tokenSet": "已設定",
+    "tokenSaved": "權杖已儲存，正在依新權杖重新檢查",
+    "tokenCleared": "權杖已清除，後續以匿名存取檢查",
+    "tokenEnvHint": "權杖由環境變數 NIAN_UPDATE_TOKEN 提供，此處不可修改。"
   },
   "lang": {
     "switch": "語言"

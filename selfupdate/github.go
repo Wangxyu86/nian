@@ -100,11 +100,22 @@ func checkURL(u *url.URL) error {
 	return nil
 }
 
-// FetchLatest 查询指定仓库的最新正式发布。repo 为空时用内置 DefaultRepo。
+// FetchLatest 查询指定仓库的最新正式发布（匿名）。repo 为空时用内置 DefaultRepo。
 func FetchLatest(ctx context.Context, c *http.Client, repo string) (*Release, error) {
+	return FetchLatestAuth(ctx, c, repo, "")
+}
+
+// FetchLatestAuth 同 FetchLatest，但可带一个 GitHub 只读令牌用于私有仓库。
+//
+// 为什么要这个：GitHub 对私有仓库的匿名 API 请求统一返回 404（不区分「不存在」与
+// 「没权限」），于是界面上只会看到「has no published release yet」——明明刚发布过。
+// 令牌只用于 api.github.com / github.com，跨主机重定向时 Go 会自动剥离 Authorization，
+// 因此不会把凭据带到 objects.githubusercontent.com 这类预签名下载域。
+func FetchLatestAuth(ctx context.Context, c *http.Client, repo string, token string) (*Release, error) {
 	if strings.TrimSpace(repo) == "" {
 		repo = DefaultRepo
 	}
+	token = strings.TrimSpace(token)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestURL(repo), nil)
 	if err != nil {
 		return nil, err
@@ -114,6 +125,9 @@ func FetchLatest(ctx context.Context, c *http.Client, repo string) (*Release, er
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", userAgent)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 
 	resp, err := c.Do(req)
 	if err != nil {
@@ -123,11 +137,22 @@ func FetchLatest(ctx context.Context, c *http.Client, repo string) (*Release, er
 
 	switch resp.StatusCode {
 	case http.StatusOK:
+	case http.StatusUnauthorized:
+		// 带了令牌但 GitHub 不认：过期、拼错、或没有该仓库的读权限。
+		return nil, fmt.Errorf("GitHub rejected the update token (401): check that it is valid and has read access to %s", repo)
 	case http.StatusForbidden, http.StatusTooManyRequests:
 		// Unauthenticated GitHub API is 60 req/hour/IP — easy to hit behind a shared egress.
+		if token != "" {
+			return nil, fmt.Errorf("GitHub API refused the request (403/429) even with a token — check the token's scopes, or try again later")
+		}
 		return nil, fmt.Errorf("GitHub API rate-limited (60/hour), try again later")
 	case http.StatusNotFound:
-		return nil, fmt.Errorf("repo %s has no published release yet", repo)
+		// 404 在私有仓库上同时表示「不存在」「无权限」「确实没有发布版」。
+		// 分开说，避免把权限问题误报成「你没发布」。
+		if token == "" {
+			return nil, fmt.Errorf("repo %s not visible anonymously (404): it does not exist, is private, or has no release — for a private repo add a read-only token in System Settings → Version & updates", repo)
+		}
+		return nil, fmt.Errorf("repo %s has no published release, or the configured token cannot read it (404)", repo)
 	default:
 		return nil, fmt.Errorf("GitHub returned %d", resp.StatusCode)
 	}
