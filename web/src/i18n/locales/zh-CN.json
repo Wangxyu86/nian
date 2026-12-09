@@ -62,7 +62,10 @@
     "logs": "日志",
     "settings": "系统配置",
     "reports": "报告管理",
-    "knowledge": "知识库"
+    "knowledge": "知识库",
+    "knowledge-review": "知识审核",
+    "scope": "授权范围",
+    "usage": "用量与成本"
   },
   "rubrics": {
     "title": "评分标准",
@@ -173,8 +176,39 @@
     "logsEmpty": "暂无检索记录"
   },
   "navGroup": {
-    "1": "功能",
-    "2": "系统"
+    "1": "概览",
+    "2": "作业",
+    "3": "资产与知识",
+    "4": "治理与交付",
+    "5": "系统"
+  },
+  "notification": {
+    "title": "通知",
+    "markAllRead": "全部已读",
+    "empty": "暂无通知",
+    "approvalUnknown": "待审批操作",
+    "updateAvailable": "新版本可用"
+  },
+  "usage": {
+    "title": "用量与成本",
+    "subtitle": "按时间窗查看任务与会话的 token 消耗；缓存命中率越高，同样预算能跑更多轮。",
+    "range": { "d7": "7 天", "d30": "30 天", "d90": "90 天", "d180": "180 天", "d365": "1 年" },
+    "stat": {
+      "total": "总消耗",
+      "totalHint": "任务 {{task}} · 会话 {{conv}}",
+      "input": "输入 token",
+      "inputHint": "含缓存命中 {{cache}}",
+      "output": "输出 token",
+      "outputHint": "模型生成部分",
+      "hitRate": "缓存命中率",
+      "hitRateHint": "命中越高，成本越低"
+    },
+    "trend": "每日用量",
+    "trendHint": "任务侧按日聚合；会话用量计入上方总量",
+    "empty": "所选时间窗内没有用量记录",
+    "byProfile": "按 LLM 配置",
+    "topTasks": "消耗最多的任务",
+    "defaultProfile": "默认配置"
   },
   "userMenu": {
     "changePassword": "修改密码",

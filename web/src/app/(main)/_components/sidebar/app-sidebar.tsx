@@ -45,16 +45,19 @@ const NAV_PERM: Record<string, string> = {
   tools: "tool:read",
   intercept: "intercept:read",
   approvals: "intercept:read",
+  scope: "task:read",
   rbac: "rbac:read",
   reports: "report:read",
   knowledge: "knowledge:read",
+  "knowledge-review": "knowledge:write",
+  usage: "llm:read",
   logs: "log:read",
   settings: "config:read",
 };
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const currentUser = useCurrentUser();
-  const { ready, has } = usePermissions();
+  const { ready, failed: permLoadFailed, has } = usePermissions();
   const { t, i18n } = useTranslation();
   const { sidebarVariant, sidebarCollapsible, isSynced } = usePreferencesStore(
     useShallow((s) => ({
@@ -69,22 +72,25 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
 
   // 按权限过滤 nav + 三语翻译（按 id 查 nav.* / navGroup.*，中文原文兜底）。
   // 权限未就绪前先显示全部（避免闪烁），就绪后隐藏无权项。i18n.language 入依赖，切换语言即时重算。
+  // 权限接口失败时同样不过滤：拿不到权限清单不等于没有权限，把导航整条清空会让人连
+  // 返回仪表盘都点不到。真正越权的操作仍会被后端 403 拦住，这里只影响可见性。
   const navItems = useMemo(() => {
     const tr = <T extends { id: string; title: string }>(it: T): T => ({
       ...it,
       title: t(`nav.${it.id}`, { defaultValue: it.title }),
     });
+    const filterByPerm = ready && !permLoadFailed;
     return sidebarItems
       .map((g) => ({
         ...g,
         label: g.label ? t(`navGroup.${g.id}`, { defaultValue: g.label }) : g.label,
         items: g.items
-          .filter((it) => !ready || !NAV_PERM[it.id] || has(NAV_PERM[it.id]))
+          .filter((it) => !filterByPerm || !NAV_PERM[it.id] || has(NAV_PERM[it.id]))
           .map((it) => ("subItems" in it && it.subItems ? { ...tr(it), subItems: it.subItems.map(tr) } : tr(it))),
       }))
       .filter((g) => g.items.length > 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ready, has, t, i18n.language]);
+  }, [ready, permLoadFailed, has, t, i18n.language]);
 
   return (
     <Sidebar {...props} variant={variant} collapsible={collapsible}>

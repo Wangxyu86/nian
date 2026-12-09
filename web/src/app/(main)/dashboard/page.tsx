@@ -49,6 +49,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { StatusBadge } from "@/components/status-badge";
+import { StatCard } from "@/components/stat-card";
 import { api } from "@/lib/api";
 import { taskLabel } from "@/lib/task-label";
 import type {
@@ -721,104 +722,83 @@ export default function DashboardPage() {
       {/* ── Row 1: 5 stat cards ── */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
 
-        {/* 活跃任务 */}
-        <Card className="gap-1">
-          <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <TargetIcon className="size-3" /> {tr("dashboard.stat.activeTasks")}
+        <StatCard
+          icon={TargetIcon}
+          label={tr("dashboard.stat.activeTasks")}
+          value={tasksByStatus.running ?? 0}
+          suffix={`/ ${tasks.length}`}
+          tone="blue"
+          hint={
+            <div className="flex flex-wrap gap-x-2.5 gap-y-0.5">
+              {(tasksByStatus.running ?? 0) > 0 && (
+                <span className="text-blue-500">{tr("dashboard.stat.exploring", { count: tasksByStatus.running })}</span>
+              )}
+              {(tasksByStatus.paused ?? 0) > 0 && (
+                <span className="text-amber-500">{tr("dashboard.stat.paused", { count: tasksByStatus.paused })}</span>
+              )}
+              {(tasksByStatus.done ?? 0) > 0 && (
+                <span className="text-emerald-500">{tr("dashboard.stat.doneCount", { count: tasksByStatus.done })}</span>
+              )}
+              {tasks.length === 0 && <span>{tr("dashboard.noTasks")}</span>}
             </div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-semibold tabular-nums">
-                {tasksByStatus.running ?? 0}
-              </span>
-              <span className="text-xs text-muted-foreground">/ {tasks.length}</span>
-            </div>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px]">
-            {(tasksByStatus.running ?? 0) > 0 && (
-              <span className="text-blue-400">{tr("dashboard.stat.exploring", { count: tasksByStatus.running })}</span>
-            )}
-            {(tasksByStatus.paused ?? 0) > 0 && (
-              <span className="text-amber-400">{tr("dashboard.stat.paused", { count: tasksByStatus.paused })}</span>
-            )}
-            {(tasksByStatus.done ?? 0) > 0 && (
-              <span className="text-emerald-400">{tr("dashboard.stat.doneCount", { count: tasksByStatus.done })}</span>
-            )}
-            {tasks.length === 0 && (
-              <span className="text-muted-foreground">{tr("dashboard.noTasks")}</span>
-            )}
-          </CardContent>
-        </Card>
+          }
+        />
 
-        {/* 确认发现 */}
-        <Card className="gap-1">
-          <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <BugIcon className="size-3" /> {tr("dashboard.stat.confirmedFindings")}
+        <StatCard
+          icon={BugIcon}
+          label={tr("dashboard.stat.confirmedFindings")}
+          value={scopedFindings.length}
+          tone="red"
+          hint={
+            <div className="flex gap-2.5">
+              <span className="text-red-600">{tr("dashboard.stat.critical", { count: findingsBySev.critical })}</span>
+              <span className="text-red-500">{tr("dashboard.stat.high", { count: findingsBySev.high })}</span>
+              <span className="text-amber-500">{tr("dashboard.stat.medium", { count: findingsBySev.medium })}</span>
+              <span className="text-slate-500">{tr("dashboard.stat.low", { count: findingsBySev.low })}</span>
             </div>
-            <div className="text-2xl font-semibold tabular-nums">
-              {scopedFindings.length}
-            </div>
-          </CardHeader>
-          <CardContent className="flex gap-2.5 text-[10px]">
-            <span className="text-red-600">{tr("dashboard.stat.critical", { count: findingsBySev.critical })}</span>
-            <span className="text-red-400">{tr("dashboard.stat.high", { count: findingsBySev.high })}</span>
-            <span className="text-amber-400">{tr("dashboard.stat.medium", { count: findingsBySev.medium })}</span>
-            <span className="text-slate-400">{tr("dashboard.stat.low", { count: findingsBySev.low })}</span>
-          </CardContent>
-        </Card>
+          }
+        />
 
-        {/* 资产节点 */}
-        <Card className="gap-1">
-          <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <NetworkIcon className="size-3" /> {tr("dashboard.stat.assetNodes")}
-            </div>
-            <div className="text-2xl font-semibold tabular-nums">
-              {totalAssets}
-            </div>
-          </CardHeader>
-          <CardContent className="text-[10px] text-muted-foreground">
-            {tr("dashboard.stat.sharedAcrossTasks")}
-          </CardContent>
-        </Card>
+        <StatCard
+          icon={NetworkIcon}
+          label={tr("dashboard.stat.assetNodes")}
+          value={totalAssets}
+          tone="violet"
+          hint={<span>{tr("dashboard.stat.sharedAcrossTasks")}</span>}
+        />
 
-        {/* 流量交互 */}
-        <Card className="gap-1">
-          <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <ActivityIcon className="size-3" /> {tr("dashboard.stat.trafficInteractions")}
-            </div>
-            <div className="text-2xl font-semibold tabular-nums">
-              {effectiveTrafficCount}
-            </div>
-          </CardHeader>
-          <CardContent className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-            {settings?.traffic_capture ? (
-              <>
+        <StatCard
+          icon={ActivityIcon}
+          label={tr("dashboard.stat.trafficInteractions")}
+          value={effectiveTrafficCount}
+          tone="cyan"
+          hint={
+            settings?.traffic_capture ? (
+              <span className="flex items-center gap-1.5">
                 <LiveDot />
                 <span>{tr("dashboard.stat.recording")}</span>
-              </>
+              </span>
             ) : (
               <span>{tr("dashboard.stat.captureOff")}</span>
-            )}
-          </CardContent>
-        </Card>
+            )
+          }
+        />
 
-        {/* LLM 用量 */}
-        <Card className="gap-1">
-          <CardHeader className="pb-0">
-            <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-              <ZapIcon className="size-3" /> {tr("dashboard.stat.tokenUsage")}
-            </div>
-            <div className="text-2xl font-semibold tabular-nums">
-              {fmtTokens(displayedTokens.input + displayedTokens.output) || "—"}
-            </div>
-          </CardHeader>
-          <CardContent className="text-[10px] text-muted-foreground">
-            {tr("dashboard.stat.tokenBreakdown", { input: fmtTokens(displayedTokens.input), cache: fmtTokens(displayedTokens.cacheRead), output: fmtTokens(displayedTokens.output) })}
-          </CardContent>
-        </Card>
+        <StatCard
+          icon={ZapIcon}
+          label={tr("dashboard.stat.tokenUsage")}
+          value={fmtTokens(displayedTokens.input + displayedTokens.output) || "—"}
+          tone="amber"
+          hint={
+            <span>
+              {tr("dashboard.stat.tokenBreakdown", {
+                input: fmtTokens(displayedTokens.input),
+                cache: fmtTokens(displayedTokens.cacheRead),
+                output: fmtTokens(displayedTokens.output),
+              })}
+            </span>
+          }
+        />
       </div>
 
       {/* ── Row 1.5: 平台能力总览 | 最近报告 | 热门 Skill/MCP ──

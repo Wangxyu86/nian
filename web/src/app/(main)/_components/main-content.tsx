@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 
 import { usePathname } from "next/navigation";
 
+import { NotificationsBell } from "@/components/notifications-bell";
 import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
@@ -54,6 +55,7 @@ export function MainContent({ children }: { children: ReactNode }) {
             <SearchDialog />
           </div>
           <div className="flex items-center gap-2">
+            <NotificationsBell />
             <LayoutControls />
             <LanguageSwitcher />
             <ThemeSwitcher />

@@ -62,7 +62,10 @@
     "logs": "日誌",
     "settings": "系統配置",
     "reports": "報告管理",
-    "knowledge": "知識庫"
+    "knowledge": "知識庫",
+    "knowledge-review": "知識審核",
+    "scope": "授權範圍",
+    "usage": "用量與成本"
   },
   "rubrics": {
     "title": "評分標準",
@@ -173,8 +176,39 @@
     "logsEmpty": "暫無檢索紀錄"
   },
   "navGroup": {
-    "1": "功能",
-    "2": "系統"
+    "1": "概覽",
+    "2": "作業",
+    "3": "資產與知識",
+    "4": "治理與交付",
+    "5": "系統"
+  },
+  "notification": {
+    "title": "通知",
+    "markAllRead": "全部已讀",
+    "empty": "暫無通知",
+    "approvalUnknown": "待審批操作",
+    "updateAvailable": "新版本可用"
+  },
+  "usage": {
+    "title": "用量與成本",
+    "subtitle": "按時間窗查看任務與會話的 token 消耗；快取命中率越高，同樣預算能跑更多輪。",
+    "range": { "d7": "7 天", "d30": "30 天", "d90": "90 天", "d180": "180 天", "d365": "1 年" },
+    "stat": {
+      "total": "總消耗",
+      "totalHint": "任務 {{task}} · 會話 {{conv}}",
+      "input": "輸入 token",
+      "inputHint": "含快取命中 {{cache}}",
+      "output": "輸出 token",
+      "outputHint": "模型生成部分",
+      "hitRate": "快取命中率",
+      "hitRateHint": "命中越高，成本越低"
+    },
+    "trend": "每日用量",
+    "trendHint": "任務側按日聚合；會話用量計入上方總量",
+    "empty": "所選時間窗內沒有用量記錄",
+    "byProfile": "按 LLM 配置",
+    "topTasks": "消耗最多的任務",
+    "defaultProfile": "預設配置"
   },
   "userMenu": {
     "changePassword": "修改密碼",

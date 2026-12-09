@@ -35,3 +35,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# next dev 自动生成的 agent 规则文件（工具产物，不属于源码）
+AGENTS.md

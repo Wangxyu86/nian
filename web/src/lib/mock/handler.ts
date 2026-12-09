@@ -6,6 +6,47 @@ import * as D from "./data";
 
 const delay = (ms = 120) => new Promise((r) => setTimeout(r, ms));
 
+// demo 用的权限全集，与 db/rbac.go 的 RBACPermissions 保持一致。
+// 少一项就可能让 mock 下的侧边栏少一个入口，看起来像页面坏了。
+const MOCK_ALL_PERMS = [
+  "auth:self",
+  "dashboard:read",
+  "task:read",
+  "task:write",
+  "task:delete",
+  "finding:read",
+  "finding:write",
+  "finding:delete",
+  "traffic:read",
+  "asset:read",
+  "asset:write",
+  "asset:delete",
+  "llm:read",
+  "llm:write",
+  "agent:read",
+  "agent:write",
+  "mcp:read",
+  "mcp:write",
+  "skill:read",
+  "skill:write",
+  "skill:delete",
+  "tool:read",
+  "tool:write",
+  "intercept:read",
+  "intercept:write",
+  "log:read",
+  "config:read",
+  "config:write",
+  "knowledge:read",
+  "knowledge:write",
+  "knowledge:delete",
+  "report:read",
+  "report:write",
+  "report:delete",
+  "rbac:read",
+  "rbac:write",
+];
+
 function parseBody(body?: BodyInit | null): Record<string, unknown> {
   if (typeof body !== "string") return {};
   try {
@@ -32,6 +73,15 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   if (path === "/auth/status") return { initialized: true };
   if (path === "/auth/login" || path === "/auth/init") return { token: "mock-demo" };
   if (path === "/auth/change-password") return { ok: true };
+
+  // ── rbac：demo 以「全权限管理员」身份浏览，否则侧边栏会按权限过滤成空 ──
+  if (path === "/rbac/me")
+    return {
+      user: { id: "mock-admin", username: "admin", display_name: "Admin" },
+      roles: [{ id: "mock-role", name: "管理员", description: "", scope: "all" }],
+      permissions: MOCK_ALL_PERMS,
+      scope: "all",
+    };
 
   // ── tasks ──
   if (path === "/tasks" && m === "GET") return { tasks: D.tasks, active: D.ACTIVE_TASK };
