@@ -29,9 +29,58 @@ jobs:
           name: web-dist
           path: web/out
 
+  # ①.5 轮换发布令牌：仓库是私有的，GitHub 对匿名 API/资产请求一律 404，
+  #     包内不带令牌的话「一键更新」在开箱状态下永远显示「没有发布版」。
+  #     每次发版创建一枚新的 fine-grained PAT（仅本仓库 Contents: Read，30 天后过期），
+  #     上一版包里的旧令牌随之作废。令牌只以密文形态进入二进制，绝不进日志。
+  mint-token:
+    runs-on: ubuntu-latest
+    outputs:
+      enc: ${{ steps.mint.outputs.enc }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - name: Mint a short-lived read-only PAT for this release
+        id: mint
+        env:
+          GH_TOKEN: ${{ secrets.NIAN_RELEASE_PAT }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "NIAN_RELEASE_PAT 未配置——本次构建不带内置令牌（用户需手动配置）" >&2
+            echo "enc=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          OWNER="${GITHUB_REPOSITORY%/*}"; REPO="${GITHUB_REPOSITORY#*/}"
+          # 仓库 ID 用于 fine-grained 授权的 repositories 数组
+          RID=$(curl -sf -H "Authorization: Bearer $GH_TOKEN" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY" | jq -r '.id')
+          # 30 天后过期：够支撑两个版本的窗口；泄露窗口可控，且每次发版都会轮换
+          EXPIRES=$(date -u -d '+30 days' '+%Y-%m-%dT%H:%M:%SZ')
+          PNUM=$(curl -sf -X POST -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            https://api.github.com/apps/fine-grained-pats \
+            -d "{\"name\":\"nian-release-${{ github.ref_name }}\",
+                 \"expires_at\":\"$EXPIRES\",
+                 \"repositories\":[$RID],
+                 \"permissions\":{\"contents\":\"read\",\"metadata\":\"read\"}}" \
+            | jq -r '.token // empty')
+          if [ -z "$PNUM" ]; then
+            echo "无法创建 fine-grained PAT（需要 NIAN_RELEASE_PAT 有管理细粒度 PAT 的权限）" >&2
+            echo "enc=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # 用 ::add-mask:: 让令牌在日志里自动打码，再交给 tokenwrap 编码
+          echo "::add-mask::$PNUM"
+          go run ./cmd/tokenwrap -plain "$PNUM" > /tmp/enc.txt
+          echo "enc=$(cat /tmp/enc.txt)" >> "$GITHUB_OUTPUT"
+          echo "已内置只读令牌（末 4 位 …${PNUM: -4}，30 天后过期）"
+
   # ② 五平台交叉编译（内嵌前端）+ 打 zip
   binaries:
-    needs: frontend
+    needs: [frontend, mint-token]
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -56,13 +105,19 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: "0"
+          BUILTIN_TOKEN: ${{ needs.mint-token.outputs.enc }}
         run: |
           BIN=nian
           [ "$GOOS" = "windows" ] && BIN=nian.exe
           # 内嵌 skill 库（report-generation 由 Go 侧 SeedSkillFiles 生成，故排除）
           mkdir -p server/skillsdist && cp -r skills/. server/skillsdist/ && rm -rf server/skillsdist/report-generation
+          # 内置只读令牌（密文）：让从 GitHub 下载的包开箱即可检查并一键更新
+          TOKEN_LDFLAGS=""
+          if [ -n "${BUILTIN_TOKEN:-}" ]; then
+            TOKEN_LDFLAGS="-X nian/selfupdate.builtinToken=${BUILTIN_TOKEN}"
+          fi
           go build -tags embedui -trimpath \
-            -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" \
+            -ldflags "-s -w -X main.version=${GITHUB_REF_NAME} ${TOKEN_LDFLAGS}" \
             -o "$BIN" ./cmd/nian
       - name: Package
         run: |

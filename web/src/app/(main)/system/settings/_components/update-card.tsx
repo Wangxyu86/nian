@@ -286,6 +286,11 @@ export function UpdateCard() {
                     {info.token_hint || t("update.tokenSet")}
                   </Badge>
                 )}
+                {info?.token_source && (
+                  <Badge variant="outline" className="px-1.5 py-0 text-[10px] font-normal">
+                    {t(`update.tokenSource.${info.token_source}`, { defaultValue: info.token_source })}
+                  </Badge>
+                )}
               </span>
               <div className="flex flex-wrap items-center gap-2">
                 <Input

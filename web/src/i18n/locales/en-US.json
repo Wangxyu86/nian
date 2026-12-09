@@ -47,7 +47,12 @@
     "tokenSet": "configured",
     "tokenSaved": "Token saved, re-checking with it now",
     "tokenCleared": "Token cleared, falling back to anonymous access",
-    "tokenEnvHint": "The token comes from the NIAN_UPDATE_TOKEN environment variable and cannot be edited here."
+    "tokenEnvHint": "The token comes from the NIAN_UPDATE_TOKEN environment variable and cannot be edited here.",
+    "tokenSource": {
+      "env": "env var",
+      "config": "configured",
+      "builtin": "bundled"
+    }
   },
   "lang": {
     "switch": "Language"

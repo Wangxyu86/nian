@@ -47,7 +47,12 @@
     "tokenSet": "已設定",
     "tokenSaved": "權杖已儲存，正在依新權杖重新檢查",
     "tokenCleared": "權杖已清除，後續以匿名存取檢查",
-    "tokenEnvHint": "權杖由環境變數 NIAN_UPDATE_TOKEN 提供，此處不可修改。"
+    "tokenEnvHint": "權杖由環境變數 NIAN_UPDATE_TOKEN 提供，此處不可修改。",
+    "tokenSource": {
+      "env": "環境變數",
+      "config": "手動設定",
+      "builtin": "安裝包內建"
+    }
   },
   "lang": {
     "switch": "語言"

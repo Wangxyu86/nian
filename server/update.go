@@ -232,22 +232,43 @@ func (s *Server) updateRepo() string {
 	return r
 }
 
-// updateToken 返回配置的 GitHub 只读令牌（空 = 匿名访问）。
+// updateToken 返回当前生效的 GitHub 只读令牌（空 = 匿名访问）。
 //
-// 环境变量 NIAN_UPDATE_TOKEN（兼容 ANTIFOX_UPDATE_TOKEN）优先于数据库设置：这样
-// 运维可以在 systemd 里注入而不用把令牌写进数据库，也便于容器化部署轮换。
+// 优先级（高 → 低）：
+//  1. 环境变量 NIAN_UPDATE_TOKEN（兼容 ANTIFOX_UPDATE_TOKEN）——运维可在 systemd 注入，
+//     不必把令牌写进数据库，也便于容器化部署轮换；
+//  2. 数据库设置 update_token——界面上手动配置；
+//  3. 发布包内置的密文令牌——开箱即用，让「从 GitHub 下载的包」第一次启动就能检查更新。
+//
+// 之所以把内置放最后：它属于「这份安装包的作者给的」默认值，任何显式配置都应当覆盖它。
 func (s *Server) updateToken() string {
 	if v := config.EnvCompat("UPDATE_TOKEN"); v != "" {
 		return v
 	}
-	if s.m.pg == nil {
-		return ""
+	if s.m.pg != nil {
+		if v, ok, err := s.m.pg.GetSetting(settingUpdateToken); err == nil && ok {
+			if tok := strings.TrimSpace(v); tok != "" {
+				return tok
+			}
+		}
 	}
-	v, ok, err := s.m.pg.GetSetting(settingUpdateToken)
-	if err != nil || !ok {
-		return ""
+	return selfupdate.BuiltinToken()
+}
+
+// updateTokenSource 返回令牌来源，供界面区分「内置 / 环境变量 / 手动配置」。
+func (s *Server) updateTokenSource() string {
+	if config.EnvCompat("UPDATE_TOKEN") != "" {
+		return "env"
 	}
-	return strings.TrimSpace(v)
+	if s.m.pg != nil {
+		if v, ok, err := s.m.pg.GetSetting(settingUpdateToken); err == nil && ok && strings.TrimSpace(v) != "" {
+			return "config"
+		}
+	}
+	if selfupdate.HasBuiltinToken() {
+		return "builtin"
+	}
+	return ""
 }
 
 // updateTokenHint 返回给界面看的令牌指纹：只暴露末 4 位，用于确认"配的是哪一把"。
@@ -348,6 +369,7 @@ func (s *Server) updateConfig(w http.ResponseWriter, r *http.Request) {
 		"check_interval_h": s.updateIntervalH(),
 		"token_set":        tok != "",
 		"token_hint":       updateTokenHint(tok),
+		"token_source":     s.updateTokenSource(),
 	})
 }
 
@@ -421,6 +443,7 @@ func (s *Server) updateCheck(w http.ResponseWriter, r *http.Request) {
 		"check_interval_h": s.updateIntervalH(),
 		"token_set":        tok != "",
 		"token_hint":       updateTokenHint(tok),
+		"token_source":     s.updateTokenSource(), // env | config | builtin | ""（匿名）
 		"token_env":        config.EnvCompat("UPDATE_TOKEN") != "", // 令牌由环境变量提供时，界面不允许在此覆盖
 		"boot_notice":      boot.Detail,
 		"rolled_back":      boot.RolledBack,
