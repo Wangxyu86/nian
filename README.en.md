@@ -33,20 +33,22 @@ What we focused on is not "find more" but **controlled scope, trustworthy verdic
 
 ### 1. Download from Releases (recommended)
 
-Get `Nian-v2.1.0-custom-linux-amd64.zip` from **[Releases](https://github.com/Wangxyu86/nian/releases/latest)**.
+Get the archive for your platform and architecture, e.g. `nian-v2.1.3-linux-amd64.zip` from **[Releases](https://github.com/Wangxyu86/nian/releases/latest)** (linux/arm64, darwin/amd64, darwin/arm64 and windows/amd64 are also published).
 
 It is a **single binary** (frontend and all skills are embedded):
 
 ```bash
-unzip Nian-v2.1.0-custom-linux-amd64.zip
-cd Nian-v2.1.0-custom-linux-amd64
-sudo ./install-Nian.sh        # create DB, install systemd unit, prepare data dir
-sudo systemctl start Nian
+unzip nian-v2.1.3-linux-amd64.zip
+cd nian-v2.1.3-linux-amd64
+sudo ./install.sh        # create DB, install systemd unit, prepare data dir
+sudo systemctl start nian
 ```
 
 Open `http://<host>:8787`. On first visit you are sent to `/setup` to **set your own admin password — no default credentials ship with the platform**.
 
 Requirements: **PostgreSQL 16 with pgvector**. Generating `.docx` reports needs `python3` + `python-docx` (missing library only degrades reports, not scanning).
+
+> **About one-click updates**: the repository is private, and GitHub answers anonymous requests for private repositories with 404. Add a **read-only** GitHub token under *System Settings → Version & updates → Repository token* (fine-grained PAT with `Contents: Read` on this repository). Configure it once and the same page can check for and install new versions. The `NIAN_UPDATE_TOKEN` environment variable also works and takes precedence over the UI setting.
 
 > The repository is private: colleagues need an invite under `Settings → Collaborators`, or you can hand them the zip directly.
 
@@ -61,13 +63,13 @@ docker compose up -d
 
 ### 3. Build from source
 
-Prerequisites: Go 1.24+ / Node 20+ / PostgreSQL / Python 3 (report rendering).
+Prerequisites: Go 1.26+ / Node 22+ / PostgreSQL 16 (with pgvector) / Python 3 (report rendering).
 
 ```bash
 cd web && NEXT_EXPORT=1 npx next build && cd ..
 mkdir -p server/webui/dist && cp -r web/out/. server/webui/dist/     # embed frontend
 cp -r skills/. server/skillsdist/                                     # embed skills
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedui -trimpath -o Nian ./cmd/Nian
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedui -trimpath -o nian ./cmd/nian
 ```
 
 > The `-tags embedui` flag is mandatory. Without it you get a stub: the frontend returns 404 and no skills are embedded.
@@ -84,11 +86,11 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedui -trimpath -o Nian .
 | **Automatic reports** | A `.docx` is generated on completion or timeout settle; skipped when a report already exists or there are zero findings |
 | **Stream-drop retry** | A streaming response that drops before emitting any content is replayed per config; already-emitted content is never duplicated |
 | **Artefact hardening** | Sandboxed Bash runs with `umask 077`; historical artefacts are owned `root:root 600`, unreadable by other sandbox users |
-| **System update** | Configurable update source (GitHub only), hourly background check, in-place upgrade with SHA256 verification and rollback |
+| **System update** | Check and install new versions from GitHub (private-repository token supported); configurable update source (GitHub only), hourly background check, SHA256 verification and rollback |
 | **Skills & knowledge base** | Built-in skill library (Kali toolkit cheatsheet, lab handbook) with two-tier pgvector retrieval |
 | **Trilingual UI** | Simplified Chinese / Traditional Chinese / English |
 
-See [`CHANGELOG-二开.md`](CHANGELOG-二开.md) for round-by-round fixes and [`Nian-二开说明.md`](Nian-二开说明.md) for configuration details (both in Chinese).
+See [`CHANGELOG.md`](CHANGELOG.md) for the release history and [`Nian-二开说明.md`](Nian-二开说明.md) for configuration details (the latter in Chinese).
 
 ## Screenshots
 

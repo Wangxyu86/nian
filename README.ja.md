@@ -33,20 +33,22 @@
 
 ### 1. Releases からダウンロード（推奨）
 
-**[Releases](https://github.com/Wangxyu86/nian/releases/latest)** から `Nian-v2.1.0-custom-linux-amd64.zip` を取得してください。
+**[Releases](https://github.com/Wangxyu86/nian/releases/latest)** からお使いのプラットフォーム／アーキテクチャのパッケージ（例: `nian-v2.1.3-linux-amd64.zip`。linux/arm64、darwin/amd64、darwin/arm64、windows/amd64 も公開）を取得してください。
 
 **単一バイナリ**です（フロントエンドと全スキルを内蔵、Web サーバの別途構築は不要）:
 
 ```bash
-unzip Nian-v2.1.0-custom-linux-amd64.zip
-cd Nian-v2.1.0-custom-linux-amd64
-sudo ./install-Nian.sh        # DB 作成・systemd ユニット導入・データディレクトリ準備
-sudo systemctl start Nian
+unzip nian-v2.1.3-linux-amd64.zip
+cd nian-v2.1.3-linux-amd64
+sudo ./install.sh        # DB 作成・systemd ユニット導入・データディレクトリ準備
+sudo systemctl start nian
 ```
 
 `http://<ホスト>:8787` を開きます。初回アクセス時は `/setup` に遷移し、**管理者パスワードをご自身で設定**します（既定のパスワードは同梱していません）。
 
 必要なのは **PostgreSQL 16（pgvector 拡張）** のみ。`.docx` レポート生成には `python3` + `python-docx` が必要です（無い場合レポートのみ縮退し、スキャンには影響しません）。
+
+> **ワンクリック更新について**: リポジトリは非公開のため、GitHub は匿名リクエストに 404 を返します。「システム設定 → バージョンと更新 → リポジトリトークン」に**読み取り専用**の GitHub トークン（このリポジトリの `Contents: Read` のみを持つ fine-grained PAT）を登録してください。一度設定すれば、同じ画面から新版の確認と更新ができます。環境変数 `NIAN_UPDATE_TOKEN` でも指定でき、UI 設定より優先されます。
 
 > リポジトリは Private です。同僚が取得するには `Settings → Collaborators` で招待するか、zip を直接渡してください。
 
@@ -61,13 +63,13 @@ docker compose up -d
 
 ### 3. ソースからビルド
 
-前提: Go 1.24+ / Node 20+ / PostgreSQL / Python 3（レポート描画）。
+前提: Go 1.26+ / Node 22+ / PostgreSQL 16（pgvector） / Python 3（レポート描画）。
 
 ```bash
 cd web && NEXT_EXPORT=1 npx next build && cd ..
 mkdir -p server/webui/dist && cp -r web/out/. server/webui/dist/     # フロントエンドを埋め込み
 cp -r skills/. server/skillsdist/                                     # スキルを埋め込み
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedui -trimpath -o Nian ./cmd/Nian
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedui -trimpath -o nian ./cmd/nian
 ```
 
 > `-tags embedui` は必須です。付け忘れると中身の無いバイナリになり、フロントエンドは 404、スキルも一切埋め込まれません。
@@ -84,11 +86,11 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags embedui -trimpath -o Nian .
 | **レポート自動生成** | 完了時・タイムアウト収束時に `.docx` を自動生成。既存レポートがある場合や所見ゼロの場合はスキップ |
 | **ストリーム断の再試行** | 内容をまだ出力していない段階での切断は設定に従い再送。出力済みの場合は重複させない |
 | **中間成果物の堅牢化** | 権限降下した Bash は `umask 077`。過去の成果物は `root:root 600` にし、他サンドボックスユーザーから読めなくする |
-| **システム更新** | 更新元を設定可能（GitHub のみ）、1 時間単位のバックグラウンド確認、SHA256 検証付きの一括更新とロールバック |
+| **システム更新** | GitHub から新版を確認して一括更新（非公開リポジトリ用トークンに対応）。更新元を設定可能（GitHub のみ）、1 時間単位のバックグラウンド確認、SHA256 検証付き更新とロールバック |
 | **スキルと知識ベース** | Kali ツールチートシートやラボ手順を含むスキル群、pgvector による二層検索 |
 | **三言語 UI** | 簡体字 / 繁体字 / 英語 |
 
-詳細は [`CHANGELOG-二开.md`](CHANGELOG-二开.md)（ラウンドごとの修正）、[`Nian-二开说明.md`](Nian-二开说明.md)（設定と使い方）を参照してください（いずれも中国語）。
+詳細は [`CHANGELOG.md`](CHANGELOG.md)（リリース履歴）、[`Nian-二开说明.md`](Nian-二开说明.md)（設定と使い方、中国語）を参照してください。
 
 ## 画面
 
